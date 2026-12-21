@@ -479,6 +479,33 @@ struct Inner {
     outs: Vec<usize>,
 }
 
+/// A circuit run from outside as one part: give it its inputs, read its outputs. This is how
+/// a digital block works among analog parts.
+#[derive(Clone, Debug)]
+pub struct Runner(Inner);
+
+impl Runner {
+    pub fn new(c: &Circuit) -> Runner {
+        let (ins, outs) = c.ports();
+        Runner(Inner {
+            circuit: c.clone(),
+            sim: Box::new(Sim::new(c)),
+            ins: ins.into_iter().map(|p| p.1).collect(),
+            outs: outs.into_iter().map(|p| p.1).collect(),
+        })
+    }
+    /// Sets the inputs (in the order of `Circuit::ports`), lets the circuit answer (a clock
+    /// input that rises moves its flip-flops) and gives the outputs.
+    pub fn drive(&mut self, ins: &[bool]) -> Vec<bool> {
+        let inner = &mut self.0;
+        for (k, at) in inner.ins.iter().enumerate() {
+            inner.circuit.comps[*at].on = ins.get(k).copied().unwrap_or(false);
+        }
+        inner.sim.propagate(&inner.circuit);
+        inner.outs.iter().map(|led| inner.sim.input(*led, 0)).collect()
+    }
+}
+
 /// The state of a running circuit. Made for one circuit; make a new one when its parts or wires
 /// change (switches may be flipped freely while it runs).
 #[derive(Clone, Debug)]

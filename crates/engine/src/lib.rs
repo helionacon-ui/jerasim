@@ -371,6 +371,60 @@ pub fn examples() -> Vec<(&'static str, Project)> {
     for (name, analog) in schematic::examples() {
         out.push(("Analógica", Project { name: name.into(), tool: Tool::Analog, analog, ..Default::default() }));
     }
+    // A digital block on the analog sheet: two T flip-flops divide a clock by four, and an RC
+    // rounds the edges of what comes out.
+    {
+        use schematic::PartKind as K;
+        let mut div = Circuit::default();
+        let (one, clk) = (div.add(P::One, [40.0, 40.0], ""), div.add(P::Switch, [40.0, 140.0], "CLK"));
+        let (t1, t2, q) = (div.add(P::FfT, [200.0, 60.0], ""), div.add(P::FfT, [380.0, 60.0], ""), div.add(P::Led, [560.0, 70.0], "Q"));
+        for (from, to) in [((one, 0), (t1, 0)), ((clk, 0), (t1, 1)), ((one, 0), (t2, 0)), ((t1, 0), (t2, 1)), ((t2, 0), (q, 0))] {
+            div.connect(from, to);
+        }
+        let block = circuit::Block { name: "Divisor por 4".into(), circuit: div.clone() };
+        let mut s = schematic::Schematic::default();
+        let v = s.add(K::Vpulse, [40.0, 110.0]);
+        let x = s.add_block(&block, [160.0, 60.0]);
+        let (r, c, g) = (s.add(K::Resistor, [320.0, 70.0]), s.add(K::Capacitor, [430.0, 130.0]), s.add(K::Ground, [240.0, 250.0]));
+        let (p1, p2, p3) = (s.add(K::Probe, [100.0, 30.0]), s.add(K::Probe, [300.0, 30.0]), s.add(K::Probe, [500.0, 70.0]));
+        for (id, label) in [(p1, "reloj"), (p2, "q"), (p3, "filtrada")] {
+            if let Some(p) = s.part_mut(id) {
+                p.label = label.into();
+            }
+        }
+        if let Some(p) = s.part_mut(v) {
+            p.params = ["0", "5", "1m", "0.5m", "1u"].iter().map(|t| t.to_string()).collect();
+        }
+        if let Some(p) = s.part_mut(c) {
+            p.rot = 1;
+            p.params = vec!["220n".into()];
+        }
+        for (a, b) in [
+            ((v, 0), (x, 0)),
+            ((x, 1), (r, 0)),
+            ((r, 1), (c, 0)),
+            ((v, 1), (g, 0)),
+            ((c, 1), (g, 0)),
+            ((v, 0), (p1, 0)),
+            ((x, 1), (p2, 0)),
+            ((c, 0), (p3, 0)),
+        ] {
+            s.connect(a, b);
+        }
+        s.analysis.kind = schematic::AnKind::Tran;
+        s.analysis.stop = "16m".into();
+        out.push((
+            "Analógica",
+            Project {
+                name: "Bloque digital en la hoja analógica: divisor por 4".into(),
+                tool: Tool::Analog,
+                analog: s,
+                circuit: div,
+                blocks: vec![block],
+                ..Default::default()
+            },
+        ));
+    }
     // Grouped by the subject whose guide each one follows.
     for e in &mut out {
         if let Some(g) = guide(&e.1.name) {
@@ -488,6 +542,7 @@ const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
     ("Registro de desplazamiento", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T9 Registros de desplazamiento"),
     ("Acumulador de 4 bits", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T9 Registros de desplazamiento"),
     ("Contador de módulo ajustable", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T8 Contadores"),
+    ("Bloque digital en la hoja analógica", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T8 Contadores"),
     ("Divisor de frecuencia con biestable D", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T8 Contadores"),
     ("Contador con conversor R-2R", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T8 Contadores"),
     ("Detector de 101 (Mealy)", "Electrónica digital", "Electr-nica-digital", "tema-10-11.html", "T10 Circuitos secuenciales síncronos"),

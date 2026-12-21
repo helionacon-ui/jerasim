@@ -151,8 +151,8 @@ pub enum Elem {
     /// `ins` and `outs` are nodes, as many as the kind uses; `vh` is the voltage of a 1.
     Logic {
         kind: Logic,
-        ins: [usize; 5],
-        outs: [usize; 4],
+        ins: [usize; 8],
+        outs: [usize; 8],
         vh: f64,
     },
 }
@@ -180,6 +180,9 @@ pub enum Logic {
     Adc,
     /// Inputs: four bits, the lowest first. Output: that many sixteenths of `vh`.
     Dac,
+    /// A digital circuit as one part: which of the netlist's `blocks` it runs. Up to eight
+    /// inputs and eight outputs.
+    Block(usize),
     /// The classic timer. Inputs TRIG, THR, CTRL, GND and VCC; outputs OUT and DIS. Below half
     /// of CTRL at TRIG the output goes to VCC; above CTRL at THR it goes to GND and DIS with it.
     Timer,
@@ -194,7 +197,7 @@ const ROUT: f64 = 10.0;
 
 impl Logic {
     /// Its state after a step, from the one it had and the voltages before and after.
-    fn next(self, state: u32, ins: &[usize; 5], vh: f64, before: &dyn Fn(usize) -> f64, now: &dyn Fn(usize) -> f64) -> u32 {
+    fn next(self, state: u32, ins: &[usize; 8], vh: f64, before: &dyn Fn(usize) -> f64, now: &dyn Fn(usize) -> f64) -> u32 {
         let th = vh / 2.0;
         let hi = |k: usize| now(ins[k]) > th;
         let edge = |k: usize| before(ins[k]) <= th && now(ins[k]) > th;
@@ -246,6 +249,8 @@ impl Logic {
                     state
                 }
             }
+            // A block is run by the netlist, which holds its circuit.
+            Logic::Block(_) => state,
             Logic::Timer => {
                 let rel = |k: usize| now(ins[k]) - now(ins[3]);
                 if rel(0) < rel(2) / 2.0 {
@@ -263,7 +268,7 @@ impl Logic {
         let bit = |on: bool| if on { 1.0 } else { 0.0 };
         match self {
             Logic::FlipD | Logic::FlipJk => bit((state & 1 == 1) == (j == 0)),
-            Logic::Counter | Logic::Adc => bit(state >> j & 1 == 1),
+            Logic::Counter | Logic::Adc | Logic::Block(_) => bit(state >> j & 1 == 1),
             Logic::Dac => state as f64 / 16.0,
             _ => bit(state & 1 == 1),
         }
@@ -272,6 +277,7 @@ impl Logic {
         match self {
             Logic::FlipD | Logic::FlipJk => 2,
             Logic::Counter | Logic::Adc => 4,
+            Logic::Block(_) => 8,
             _ => 1,
         }
     }
@@ -284,11 +290,16 @@ pub struct Netlist {
     pub elems: Vec<(String, Elem)>,
     /// Temperature in °C. Models are given at 27 °C.
     pub temp: f64,
+    /// The digital circuits that `Logic::Block` parts run.
+    pub blocks: Vec<crate::circuit::Circuit>,
 }
+
+/// The state of the digital parts: one number each, and a running circuit for each block.
+type Digital = (Vec<u32>, Vec<Option<crate::circuit::Runner>>);
 
 impl Default for Netlist {
     fn default() -> Self {
-        Netlist { nodes: 0, elems: Vec::new(), temp: 27.0 }
+        Netlist { nodes: 0, elems: Vec::new(), temp: 27.0, blocks: Vec::new() }
     }
 }
 
@@ -485,6 +496,8 @@ struct Memory {
     icap: Vec<f64>,
     /// The state of each digital part (by element).
     logic: Vec<u32>,
+    /// The circuit running inside each block (by element).
+    sims: Vec<Option<crate::circuit::Runner>>,
 }
 
 /// The result of an analysis over time or over a swept source: the solutions, one per point.
@@ -776,16 +789,28 @@ impl Netlist {
     }
 
     /// The state of every digital part after a step from `before` to `now`.
-    fn logic_next(&self, state: &[u32], before: &[f64], now: &[f64]) -> Vec<u32> {
+    fn logic_next(&self, state: &[u32], sims: &[Option<crate::circuit::Runner>], before: &[f64], now: &[f64]) -> Digital {
         let (b, n) = (|node: usize| self.volt(before, node), |node: usize| self.volt(now, node));
-        self.elems
+        let mut next_sims = vec![None; self.elems.len()];
+        let logic = self
+            .elems
             .iter()
             .enumerate()
             .map(|(k, (_, e))| match e {
+                Elem::Logic { kind: Logic::Block(which), ins, vh, .. } => {
+                    // The block's own circuit takes the inputs as bits and answers.
+                    let Some(circuit) = self.blocks.get(*which) else { return 0 };
+                    let mut run = sims.get(k).cloned().flatten().unwrap_or_else(|| crate::circuit::Runner::new(circuit));
+                    let bits: Vec<bool> = ins.iter().map(|node| n(*node) > vh / 2.0).collect();
+                    let outs = run.drive(&bits);
+                    next_sims[k] = Some(run);
+                    outs.iter().take(8).enumerate().map(|(j, on)| u32::from(*on) << j).sum()
+                }
                 Elem::Logic { kind, ins, vh, .. } => kind.next(state.get(k).copied().unwrap_or(0), ins, *vh, &b, &n),
                 _ => 0,
             })
-            .collect()
+            .collect();
+        (logic, next_sims)
     }
 
     fn has_logic(&self) -> bool {
@@ -832,12 +857,14 @@ impl Netlist {
     /// The operating point together with the state the digital parts settle in: they start
     /// from `state` (or all at 0) and are let to answer one another until nothing changes.
     /// A ring that never settles is left where it is after a while.
-    fn op_logic(&self, guess: Option<Vec<f64>>, state: Option<Vec<u32>>) -> Result<(Vec<f64>, Vec<u32>), String> {
-        let mut state = state.filter(|s| s.len() == self.elems.len()).unwrap_or_else(|| vec![0; self.elems.len()]);
+    fn op_logic(&self, guess: Option<Vec<f64>>, state: Option<Digital>) -> Result<(Vec<f64>, Digital), String> {
+        let (mut state, mut sims) =
+            state.filter(|s| s.0.len() == self.elems.len()).unwrap_or_else(|| (vec![0; self.elems.len()], vec![None; self.elems.len()]));
         let mut x = self.op_with(guess, &state)?;
         if self.has_logic() {
             for _ in 0..64 {
-                let next = self.logic_next(&state, &x, &x);
+                let (next, next_sims) = self.logic_next(&state, &sims, &x, &x);
+                sims = next_sims;
                 if next == state {
                     break;
                 }
@@ -845,7 +872,7 @@ impl Netlist {
                 x = self.op_with(Some(x), &state)?;
             }
         }
-        Ok((x, state))
+        Ok((x, (state, sims)))
     }
 
     fn op_with(&self, guess: Option<Vec<f64>>, logic: &[u32]) -> Result<Vec<f64>, String> {
@@ -910,12 +937,14 @@ impl Netlist {
             self.step(&mut done, t, h, true, 0)?;
         }
         // A digital part that changes inside the step: halve it to find when, down to h/64.
-        let logic = if self.has_logic() { self.logic_next(&mem.logic, &mem.x, &done.x) } else { Vec::new() };
+        let (logic, sims) = if self.has_logic() { self.logic_next(&mem.logic, &mem.sims, &mem.x, &done.x) } else { (Vec::new(), Vec::new()) };
         let switched = !logic.is_empty() && logic != mem.logic;
         if (good && !switched) || (good && depth >= 6) || depth >= 8 {
             *mem = done;
-            if switched {
+            if !logic.is_empty() {
+                // What a block holds inside moves on even when its outputs stay as they were.
                 mem.logic = logic;
+                mem.sims = sims;
             }
             return Ok(());
         }
@@ -928,8 +957,8 @@ impl Netlist {
         if stop.is_nan() || stop <= 0.0 || points == 0 {
             return Err("el tiempo final debe ser mayor que cero".into());
         }
-        let (x0, logic) = self.op_logic(None, None)?;
-        let mut mem = Memory { x: x0.clone(), icap: vec![0.0; self.elems.len()], logic };
+        let (x0, (logic, sims)) = self.op_logic(None, None)?;
+        let mut mem = Memory { x: x0.clone(), icap: vec![0.0; self.elems.len()], logic, sims };
         let h = stop / points as f64;
         let mut out = Sweep { x: vec![0.0], sol: vec![x0] };
         for k in 1..=points {
@@ -974,7 +1003,7 @@ impl Netlist {
         if f1.is_nan() || f2.is_nan() || f1 <= 0.0 || f2 <= f1 {
             return Err("las frecuencias deben ser mayores que cero y la final mayor que la inicial".into());
         }
-        let (x, logic) = self.op_logic(None, None)?;
+        let (x, (logic, _)) = self.op_logic(None, None)?;
         let (branches, size) = self.layout();
         let jac = self.build(&x, Mode::Dc { scale: 1.0 }, None, &logic);
         let mut out = Ac::default();

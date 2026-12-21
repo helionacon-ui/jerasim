@@ -89,6 +89,9 @@ pub fn route(obstacles: &[(i32, i32, i32, i32)], jobs: &[Job]) -> Routed {
         }
         let me = j.net + 1;
         let guess = |c: Cell| ((c.0 - j.to.0).abs() + (c.1 - j.to.1).abs()) as u32 * SHARED;
+        // The cells right and left of a pin that points up or down are open to its own wire.
+        let beside =
+            |c: Cell| [(j.from, j.from_dir), (j.to, j.to_dir)].iter().any(|(pin, d)| *d % 4 >= 2 && c.1 == pin.1 && (c.0 - pin.0).abs() == 1);
         let mut best = vec![u32::MAX; w * h * 4];
         let mut came = vec![u32::MAX; w * h * 4];
         let mut heap = BinaryHeap::new();
@@ -106,8 +109,13 @@ pub fn route(obstacles: &[(i32, i32, i32, i32)], jobs: &[Job]) -> Routed {
                 break;
             }
             for (nd, d) in DIRS.iter().enumerate() {
-                // No turning back; out of the pin only the way it points.
-                if (nd == (dir ^ 1) && cell != j.from) || (cell == j.from && nd != j.from_dir as usize % 4) {
+                // No turning back; and out of the pin never into its own part. Leaving sideways
+                // is allowed (it counts as a turn): it saves a wire a needless jog.
+                // Only pins that point up or down (the ends of an upright part) take a wire from
+                // the side: there it reads as the usual T.
+                let (fd, td) = (j.from_dir as usize % 4, j.to_dir as usize % 4);
+                let from_side = fd >= 2 && nd < 2;
+                if (nd == (dir ^ 1) && cell != j.from) || (cell == j.from && nd != fd && !from_side) {
                     continue;
                 }
                 let next = (cell.0 + d.0, cell.1 + d.1);
@@ -115,11 +123,14 @@ pub fn route(obstacles: &[(i32, i32, i32, i32)], jobs: &[Job]) -> Routed {
                     continue;
                 }
                 let ni = idx(next);
+                // Into a pin from the front or from a side, never through its part.
+                let mut sideways = false;
                 if next == j.to {
-                    if nd != (j.to_dir as usize % 4) ^ 1 {
+                    sideways = td >= 2 && nd < 2;
+                    if nd != td ^ 1 && !sideways {
                         continue;
                     }
-                } else if blocked[ni] {
+                } else if blocked[ni] && !beside(next) {
                     continue;
                 }
                 let o = nd / 2;
@@ -148,6 +159,9 @@ pub fn route(obstacles: &[(i32, i32, i32, i32)], jobs: &[Job]) -> Routed {
                     if here.iter().any(|&u| u != 0 && u != me) {
                         c += OVERLAP;
                     }
+                }
+                if sideways {
+                    c += TURN;
                 }
                 let total = cost + c;
                 let ns = ni * 4 + nd;
@@ -236,11 +250,16 @@ mod tests {
 
     #[test]
     fn leaves_and_arrives_the_way_the_pins_point() {
-        // Out upwards from (0,0), into a pin at (6,0) that points down.
+        // Out of a pin at (0,0) that points up, into one at (6,0) that points down.
         let r = route(&[], &[Job { net: 0, from: (0, 0), from_dir: 3, to: (6, 0), to_dir: 2 }]);
-        let path = cells(&r.paths[0]);
-        assert_eq!(path[1], (0, -1));
-        assert_eq!(path[path.len() - 2], (6, 1));
+        // Both point up or down: a level wire from one end to the other is the short way.
+        assert_eq!(r.paths[0], vec![(0, 0), (6, 0)]);
+        // With a part in between it has to leave upwards, as the pin points.
+        let r = route(&[(2, -1, 4, 6)], &[Job { net: 0, from: (0, 0), from_dir: 3, to: (6, 0), to_dir: 3 }]);
+        assert_eq!(cells(&r.paths[0])[1], (0, -1));
+        // An upright part between two level wires takes them from the side, with no jog.
+        let r = route(&[(-1, 0, 1, 6)], &[Job { net: 0, from: (-8, 0), from_dir: 0, to: (0, 0), to_dir: 3 }]);
+        assert_eq!(r.paths[0], vec![(-8, 0), (0, 0)]);
     }
 
     #[test]

@@ -296,6 +296,7 @@ fn divider_and_superposition_by_hand() {
     let net = Netlist {
         nodes: 3,
         temp: 27.0,
+        blocks: Vec::new(),
         elems: vec![
             ("V1".into(), Elem::V { p: 1, n: 0, wave: Wave::Dc(10.0), ac: 0.0 }),
             ("R1".into(), Elem::R { a: 1, b: 2, r: 1e3 }),
@@ -330,6 +331,7 @@ fn diode_and_rectifier() {
     let net = Netlist {
         nodes: 3,
         temp: 27.0,
+        blocks: Vec::new(),
         elems: vec![
             ("V1".into(), Elem::V { p: 1, n: 0, wave: Wave::Dc(5.0), ac: 0.0 }),
             ("R1".into(), Elem::R { a: 1, b: 2, r: 1e3 }),
@@ -372,6 +374,7 @@ fn transistor_amplifiers() {
     let net = Netlist {
         nodes: 4,
         temp: 27.0,
+        blocks: Vec::new(),
         elems: vec![
             ("VDD".into(), Elem::V { p: 1, n: 0, wave: Wave::Dc(10.0), ac: 0.0 }),
             ("VG".into(), Elem::V { p: 2, n: 0, wave: Wave::Dc(3.0), ac: 0.0 }),
@@ -411,6 +414,7 @@ fn rlc_resonates_where_it_should() {
     let net = Netlist {
         nodes: 2,
         temp: 27.0,
+        blocks: Vec::new(),
         elems: vec![
             ("C1".into(), Elem::C { a: 1, b: 0, c: 1e-6 }),
             ("L1".into(), Elem::L { a: 1, b: 0, l: 10e-3 }),
@@ -1364,4 +1368,55 @@ fn the_word_generator_plays_its_words_and_the_analyser_draws_them() {
     assert_eq!(lines, vec!["L0", "L1", "L2", "L3"]);
     let first = |name: &str| sim.traces.iter().find(|t| t.name == name).unwrap().samples[0];
     assert_eq!((first("L0"), first("L3")), (0, 1));
+}
+
+#[test]
+fn a_digital_block_works_as_a_part_of_an_analog_sheet() {
+    use jerasim_engine::circuit::Block;
+    use jerasim_engine::schematic::{PartKind as K, Schematic};
+    // The full adder among sources: 5 V + 5 V + 0 V is 10 in binary, so Cout = 5 V and S = 0 V.
+    let block = Block { name: "Sumador completo".into(), circuit: example("Sumador completo").circuit };
+    let mut s = Schematic::default();
+    let (v, g, x) = (s.add(K::Vdc, [0.0, 0.0]), s.add(K::Ground, [0.0, 0.0]), s.add_block(&block, [0.0, 0.0]));
+    let (cout, sum) = (s.add(K::Probe, [0.0, 0.0]), s.add(K::Probe, [0.0, 0.0]));
+    s.part_mut(cout).unwrap().label = "cout".into();
+    s.part_mut(sum).unwrap().label = "s".into();
+    assert_eq!((0..5).map(|k| s.part(x).unwrap().pin_name(k)).collect::<Vec<_>>(), vec!["A", "B", "Cin", "Cout", "S"]);
+    for (a, b) in [((v, 0), (x, 0)), ((v, 0), (x, 1)), ((v, 1), (g, 0)), ((x, 3), (cout, 0)), ((x, 4), (sum, 0))] {
+        s.connect(a, b);
+    }
+    let Output::Op { lines, .. } = s.run().unwrap() else { panic!() };
+    let value = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1.clone();
+    assert_eq!((value("V(cout)"), value("V(s)")), ("5 V".to_string(), "0 V".to_string()));
+    // It survives saving with its circuit inside.
+    let text = serde_json::to_string(&s).unwrap();
+    assert_eq!(serde_json::from_str::<Schematic>(&text).unwrap(), s);
+
+    // A block that remembers: a T flip-flop always at 1 halves a 1 kHz clock from a pulse source.
+    let mut inner = Circuit::default();
+    let (one, clk, ff, q) = (
+        inner.add(P::One, [0.0, 0.0], ""),
+        inner.add(P::Switch, [0.0, 0.0], "CLK"),
+        inner.add(P::FfT, [0.0, 0.0], ""),
+        inner.add(P::Led, [0.0, 0.0], "Q"),
+    );
+    for (from, to) in [((one, 0), (ff, 0)), ((clk, 0), (ff, 1)), ((ff, 0), (q, 0))] {
+        inner.connect(from, to);
+    }
+    let mut s = Schematic::default();
+    let (v, g, x, pr) = (
+        s.add(K::Vpulse, [0.0, 0.0]),
+        s.add(K::Ground, [0.0, 0.0]),
+        s.add_block(&Block { name: "divisor".into(), circuit: inner }, [0.0, 0.0]),
+        s.add(K::Probe, [0.0, 0.0]),
+    );
+    s.part_mut(pr).unwrap().label = "q".into();
+    for (a, b) in [((v, 0), (x, 0)), ((v, 1), (g, 0)), ((x, 1), (pr, 0))] {
+        s.connect(a, b);
+    }
+    s.analysis.kind = AnKind::Tran;
+    s.analysis.stop = "8m".into();
+    let out = s.run().unwrap();
+    let (t, y) = trace(&out, "V(q)");
+    assert!((jerasim_engine::analog::measure(t, y).unwrap().freq.unwrap() - 500.0).abs() < 5.0);
 }

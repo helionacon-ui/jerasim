@@ -30,8 +30,9 @@ abren los mismos archivos.
   `E`, `F`, `G`, `H`, `X`), y apertura
   de esquemas `.asc` (convertidos a lista), listas `.cir` y modelos `.lib`.
 - **Digital dentro del analógico**: puertas, inversor con histéresis, biestable D, contador de
-  4 bits y temporizador 555 en la misma hoja que resistencias y condensadores.
-- **Ejemplos por asignatura** (52): siguen los temas de los Apuntes de Análisis de circuitos,
+  4 bits, conversores A/D y D/A y temporizador 555 en la misma hoja que resistencias y
+  condensadores; y tus propios bloques digitales como una pieza más.
+- **Ejemplos por asignatura** (53): siguen los temas de los Apuntes de Análisis de circuitos,
   Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación
   electrónica, Electrónica digital y Regulación automática, con enlace a la guía de cada tema.
 - **Para estudiar**: pasos del cálculo del método de nudos, notas de texto en la hoja, y exportar
@@ -45,8 +46,8 @@ abren los mismos archivos.
 
 Los `.asc` no se redibujan (pasan a lista) y solo con símbolos básicos; no abre archivos de
 Multisim; los modelos son los sencillos de clase, así que de un `.model` de fabricante solo se
-usan los parámetros que esos modelos tienen. La mezcla de digital y analógico es con las piezas
-«Digital (mixto)» de la hoja analógica, no con los circuitos de la pestaña Circuito; los buses
+usan los parámetros que esos modelos tienen. Los bloques digitales que se llevan a la hoja analógica son de hasta 8 entradas y 8
+salidas de un bit; los buses
 digitales van de 2 a 16 bits. El manual lo detalla en su último capítulo.
 
 ## Manual

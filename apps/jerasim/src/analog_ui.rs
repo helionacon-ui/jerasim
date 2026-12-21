@@ -161,8 +161,21 @@ impl AnalogUi {
         self.picker_open = false;
     }
 
-    fn picker(&mut self, ui: &mut egui::Ui, s: &mut Schematic, rect: Rect) {
+    fn picker(&mut self, ui: &mut egui::Ui, s: &mut Schematic, blocks: &[jerasim_engine::circuit::Block], rect: Rect) {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            if !blocks.is_empty() {
+                // The blocks saved in the Circuito page work here too, as digital parts.
+                egui::CollapsingHeader::new("Mis bloques digitales").default_open(true).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for b in blocks {
+                            if ui.button(&b.name).clicked() {
+                                self.sel = vec![s.add_block(b, self.view.centre(rect))];
+                                self.picker_open = false;
+                            }
+                        }
+                    });
+                });
+            }
             for (family, kinds) in PartKind::ALL {
                 egui::CollapsingHeader::new(family).default_open(true).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -304,7 +317,7 @@ impl AnalogUi {
             return;
         }
 
-        let s = &mut project.analog;
+        let (s, blocks) = (&mut project.analog, &project.blocks);
         egui::Panel::bottom("an_props").frame(egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::symmetric(8, 6))).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if let Some(from) = self.wire_from {
@@ -452,13 +465,13 @@ impl AnalogUi {
                 ui,
                 |ui| {
                     ui.label(RichText::new("Componentes").strong());
-                    self.picker(ui, s, full);
+                    self.picker(ui, s, blocks, full);
                 },
             );
         } else if self.picker_open {
             let mut open = true;
             egui::Window::new("Componentes analógicos").open(&mut open).collapsible(false).default_size([320.0, 420.0]).show(ui.ctx(), |ui| {
-                self.picker(ui, s, full);
+                self.picker(ui, s, blocks, full);
             });
             self.picker_open &= open;
         }
@@ -1545,24 +1558,25 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
                 if selected { pal.accent } else { pal.text },
             );
         }
-        K::FlipD | K::FlipJk | K::Comparator | K::Adc4 | K::Dac4 | K::Counter4 | K::Timer555 => {
+        K::FlipD | K::FlipJk | K::Comparator | K::Adc4 | K::Dac4 | K::Counter4 | K::Timer555 | K::Block { .. } => {
             let [w, h] = p.kind.size();
             let inset = if p.kind == K::Timer555 { 8.0 } else { 0.0 };
             case(10.0, inset, w - 10.0, h - inset);
-            for pin in p.kind.pins() {
+            for (index, pin) in p.kind.pins().into_iter().enumerate() {
                 let [x, y] = pin.at;
+                let name = p.pin_name(index);
                 // A short lead from the pin to the case, and its name inside.
                 let (lead, name_at) = match pin.dir {
-                    1 => ((10.0, y), (if pin.name.len() > 3 { 27.0 } else { 23.0 }, y)),
-                    0 => ((w - 10.0, y), (w - if pin.name.len() > 3 { 27.0 } else { 23.0 }, y)),
+                    1 => ((10.0, y), (if name.len() > 3 { 27.0 } else { 23.0 }, y)),
+                    0 => ((w - 10.0, y), (w - if name.len() > 3 { 27.0 } else { 23.0 }, y)),
                     3 => ((x, inset), (x, inset + 10.0)),
                     _ => ((x, h - inset), (x, h - inset - 10.0)),
                 };
                 line(&[(x, y), lead]);
-                if pin.name == "CLK" {
+                if name == "CLK" && pin.dir == 1 {
                     line(&[(10.0, y - 5.0), (17.0, y), (10.0, y + 5.0)]);
                 } else {
-                    text(name_at.0, name_at.1, pin.name);
+                    text(name_at.0, name_at.1, &name);
                 }
             }
         }
@@ -1595,6 +1609,7 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
                 | K::Adc4
                 | K::Dac4
                 | K::Counter4
+                | K::Block { .. }
         ) || (matches!(p.kind, K::Resistor | K::Capacitor | K::Inductor | K::Diode | K::Led | K::Zener | K::Switch | K::Ammeter)
             && size[0] > size[1]);
         if above {

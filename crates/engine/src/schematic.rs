@@ -66,6 +66,11 @@ pub enum PartKind {
     Dac4,
     /// A note on the sheet: its name is the text. It has no pins.
     Text,
+    /// A digital circuit (a block of the project) as one part, with this many inputs and outputs.
+    Block {
+        ins: u8,
+        outs: u8,
+    },
 }
 
 /// A pin of a part: where it is on the part (in sheet units, before turning it) and the way a
@@ -182,6 +187,7 @@ impl PartKind {
             PartKind::Adc4 => "Conversor A/D de 4 bits",
             PartKind::Dac4 => "Conversor D/A de 4 bits",
             PartKind::Text => "Texto",
+            PartKind::Block { .. } => "Bloque digital",
         }
     }
 
@@ -213,6 +219,7 @@ impl PartKind {
             PartKind::Wattmeter => "W",
             PartKind::Cccs => "F",
             PartKind::Text => "Texto ",
+            PartKind::Block { .. } => "X",
             PartKind::Ccvs => "H",
             _ => "U",
         }
@@ -246,6 +253,7 @@ impl PartKind {
             | PartKind::FlipD
             | PartKind::FlipJk
             | PartKind::Comparator
+            | PartKind::Block { .. }
             | PartKind::Counter4 => &[("Tensión del 1 (V)", "5")],
             PartKind::Adc4 | PartKind::Dac4 => &[("Fondo de escala (V)", "5")],
             PartKind::Text => &[],
@@ -308,6 +316,7 @@ impl PartKind {
             PartKind::FlipJk => [60.0, 80.0],
             PartKind::Adc4 | PartKind::Dac4 => [80.0, 130.0],
             PartKind::Text => [120.0, 20.0],
+            PartKind::Block { ins, outs } => [100.0, (ins.max(outs).min(8) as f32 * 20.0 + 20.0).max(60.0)],
             PartKind::Counter4 => [80.0, 130.0],
             PartKind::Timer555 => [100.0, 120.0],
         }
@@ -351,6 +360,13 @@ impl PartKind {
                 vec![p("D0", 0.0, 20.0, 1), p("D1", 0.0, 50.0, 1), p("D2", 0.0, 80.0, 1), p("D3", 0.0, 110.0, 1), p("SAL", 80.0, 20.0, 0)]
             }
             PartKind::Text => Vec::new(),
+            PartKind::Block { ins, outs } => {
+                const INS: [&str; 8] = ["E0", "E1", "E2", "E3", "E4", "E5", "E6", "E7"];
+                const OUTS: [&str; 8] = ["S0", "S1", "S2", "S3", "S4", "S5", "S6", "S7"];
+                let mut pins: Vec<Pin> = (0..ins.min(8) as usize).map(|k| p(INS[k], 0.0, 20.0 + 20.0 * k as f32, 1)).collect();
+                pins.extend((0..outs.min(8) as usize).map(|k| p(OUTS[k], 100.0, 20.0 + 20.0 * k as f32, 0)));
+                pins
+            }
             PartKind::Counter4 => vec![
                 p("CLK", 0.0, 20.0, 1),
                 p("RST", 0.0, 110.0, 1),
@@ -387,9 +403,23 @@ pub struct Part {
     /// The library model its values were taken from, if any.
     #[serde(default)]
     pub model: String,
+    /// A digital block: the circuit it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<Box<crate::circuit::Circuit>>,
 }
 
 impl Part {
+    /// The name of a pin: for a digital block, that of the switch or LED inside it.
+    pub fn pin_name(&self, pin: usize) -> String {
+        if let (PartKind::Block { ins, .. }, Some(sub)) = (self.kind, &self.sub) {
+            let (i, o) = sub.ports();
+            let name = if pin < ins.min(8) as usize { i.get(pin) } else { o.get(pin - ins.min(8) as usize) };
+            if let Some(name) = name {
+                return name.0.clone();
+            }
+        }
+        self.kind.pins().get(pin).map(|p| p.name.to_string()).unwrap_or_default()
+    }
     /// Width and height as it is turned.
     pub fn size(&self) -> [f32; 2] {
         let [w, h] = self.kind.size();
@@ -582,8 +612,20 @@ impl Schematic {
             label,
             params: kind.params().iter().map(|p| p.1.to_string()).collect(),
             model: String::new(),
+            sub: None,
         });
         self.next_id
+    }
+    /// Adds a digital block of the project as a part of this sheet.
+    pub fn add_block(&mut self, block: &crate::circuit::Block, pos: [f32; 2]) -> u32 {
+        let (ins, outs) = block.circuit.ports();
+        let id = self.add(PartKind::Block { ins: ins.len().min(8) as u8, outs: outs.len().min(8) as u8 }, pos);
+        if let Some(p) = self.part_mut(id) {
+            p.sub = Some(Box::new(block.circuit.clone()));
+            // Its name shows beside it, where other parts show their model.
+            p.model = block.name.clone();
+        }
+        id
     }
     pub fn part(&self, id: u32) -> Option<&Part> {
         self.parts.iter().find(|p| p.id == id)
@@ -701,7 +743,7 @@ impl Schematic {
                 parse_value(text).filter(|t| (-200.0..=500.0).contains(t)).ok_or_else(|| format!("«{text}» no es una temperatura válida (en °C)"))?
             }
         };
-        let mut net = Netlist { nodes: ids.len() + 1, elems: Vec::new(), temp };
+        let mut net = Netlist { nodes: ids.len() + 1, elems: Vec::new(), temp, blocks: Vec::new() };
         let mut node_names: Vec<String> = (0..net.nodes).map(|i| if i == 0 { "0".into() } else { format!("N{i}") }).collect();
         let (mut probes, mut meters, mut ratios, mut watts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let wired = |id: u32, pin: u8| self.wires.iter().any(|w| w.a == (id, pin) || w.b == (id, pin));
@@ -855,7 +897,7 @@ impl Schematic {
                         PartKind::FlipD => (Logic::FlipD, 2, 2),
                         _ => (Logic::Counter, 2, 4),
                     };
-                    let (mut i, mut o) = ([0; 5], [0; 4]);
+                    let (mut i, mut o) = ([0; 8], [0; 8]);
                     for (k, node) in i.iter_mut().enumerate().take(ins) {
                         *node = n(k as u8);
                     }
@@ -868,7 +910,19 @@ impl Schematic {
                     // Its divider is real: three resistors of 5k from VCC to GND, CTRL at two thirds.
                     net.elems.push((format!("{}.ra", p.label), Elem::R { a: n(0), b: n(6), r: 5e3 }));
                     net.elems.push((format!("{}.rb", p.label), Elem::R { a: n(6), b: n(1), r: 10e3 }));
-                    Elem::Logic { kind: Logic::Timer, ins: [n(2), n(3), n(6), n(1), n(0)], outs: [n(5), n(4), 0, 0], vh: 0.0 }
+                    Elem::Logic { kind: Logic::Timer, ins: [n(2), n(3), n(6), n(1), n(0), 0, 0, 0], outs: [n(5), n(4), 0, 0, 0, 0, 0, 0], vh: 0.0 }
+                }
+                PartKind::Block { ins, outs } => {
+                    let Some(sub) = &p.sub else { return Err(format!("{}: al bloque le falta su circuito", p.label)) };
+                    let (mut i, mut o) = ([0; 8], [0; 8]);
+                    for (k, node) in i.iter_mut().enumerate().take(ins.min(8) as usize) {
+                        *node = n(k as u8);
+                    }
+                    for (k, node) in o.iter_mut().enumerate().take(outs.min(8) as usize) {
+                        *node = n(ins.min(8) + k as u8);
+                    }
+                    net.blocks.push((**sub).clone());
+                    Elem::Logic { kind: Logic::Block(net.blocks.len() - 1), ins: i, outs: o, vh: positive(0)? }
                 }
                 PartKind::Wattmeter => {
                     watts.push((p.label.clone(), n(0), n(1), net.elems.len()));
@@ -1565,15 +1619,19 @@ fn more_examples() -> Vec<(&'static str, Schematic)> {
         d.wire((ct, 5 - k), (r, 0));
         rows.push(r);
     }
+    let mut top = rows[0];
     for k in 0..3 {
         let r = d.part(K::Resistor, 400.0, 40.0 + 60.0 * k as f32, 1, &["10k"]);
         d.wires(&[((rows[k], 1), (r, 0)), ((r, 1), (rows[k + 1], 1))]);
+        if k == 0 {
+            top = r;
+        }
     }
     let end = d.part(K::Resistor, 400.0, 220.0, 1, &["20k"]);
     d.wire((rows[3], 1), (end, 0));
     d.ground(230.0, 350.0, &[(v, 1), (ct, 1), (end, 1)]);
     d.probe("reloj", 60.0, 60.0, (v, 0));
-    d.probe("sal", 480.0, 30.0, (rows[0], 1));
+    d.probe("sal", 480.0, 30.0, (top, 0));
     out.push(("Contador con conversor R-2R: escalera", d.done(AnKind::Tran, |a| a.stop = "16m".into())));
 
     // A flip-flop that takes its own Q' halves the frequency of the clock.

@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 1.1 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 1.2 · digital y analógica")
 
 
 def page(c, doc):
@@ -313,6 +313,12 @@ table([["Pieza", "Terminales", "Qué hace"],
        ["Contador de 4 bits", "CLK, RST, Q0 a Q3", "Cuenta los flancos de subida; RST a 1 lo pone a 0 al momento."],
        ["Temporizador 555", "VCC, GND, TRIG, THR, DIS, OUT, CTRL", "TRIG por debajo de 1/3 de VCC: salida a VCC. THR por encima de 2/3: salida a GND y DIS a GND. Lleva dentro su divisor de tres resistencias de 5 k; CTRL es el punto de 2/3."]], [0.27, 0.25, 0.48])
 pic("an_escalera", "De digital a analógico: un contador y una red R-2R dan una escalera de 5/16 V por flanco.", 0.9)
+H2("Tus bloques digitales en la hoja analógica")
+pic("an_bloque", "Un bloque «Divisor por 4» (dos biestables T, hecho en la pestaña Circuito) movido por una fuente de pulsos; un filtro RC redondea su salida.", 0.9)
+steps(["En la pestaña <b>Circuito</b>, monta el circuito digital y pulsa <b>Guardar como bloque</b> (sus interruptores son las entradas y sus LED las salidas).",
+       "En la pestaña <b>Analógico</b>, la lista de componentes tiene arriba <b>Mis bloques digitales</b>: tócalo para ponerlo en la hoja. Es una caja con los nombres de sus terminales.",
+       "Cabléalo como cualquier pieza. Lee cada entrada como 0 o 1 (por encima de la mitad de la «Tensión del 1») y saca 0 V o esa tensión."])
+P("Admite hasta 8 entradas y 8 salidas de un bit, puede tener biestables dentro (un interruptor llamado CLK hace de reloj) y lleva su copia del circuito, como en la parte digital. Los relojes que haya <b>dentro</b> del bloque no corren: el reloj tiene que entrar por un terminal.", note)
 P("<b>Cómo se simulan.</b> Cada pieza digital mira sus entradas al final de cada paso de cálculo y cambia su salida para el siguiente: ese paso es su retardo. Cuando una va a cambiar, el paso se parte (hasta 64 veces) para acertar el instante, así que los tiempos de un 555 o de un oscilador salen bien con los 1000 puntos de siempre. La salida tiene 10 Ω de resistencia.", note)
 P("En <b>Punto de trabajo</b> las piezas digitales se dejan responder unas a otras hasta que nada cambia (un oscilador no tiene punto de reposo: se queda en uno de sus dos estados). En <b>Barrido</b> recuerdan su estado de un punto al siguiente, así que la histéresis se ve al subir. En <b>Frecuencia</b> su salida es una constante: no amplifican la señal pequeña.")
 H2("Biblioteca de modelos")
@@ -399,7 +405,7 @@ P("Para que no haya sorpresas, esto es lo que <b>no</b> hace esta versión:")
 for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, y solo con los símbolos básicos (sin operacionales ni símbolos propios). El conversor está probado con archivos escritos a mano siguiendo el formato, no con una colección de esquemas reales: si uno falla, dímelo. No abre archivos de Multisim (.ms14).",
           "Los modelos son los sencillos de clase: diodo exponencial con ruptura, bipolar de Ebers-Moll, MOSFET cuadrático y operacional con ganancia, saturación y un polo. De un .model de fabricante solo se usan los parámetros que esos modelos tienen; capacidades internas, tiempos de conmutación y temperatura se ignoran. Un .subckt funciona si por dentro usa las piezas admitidas.",
           "Las capacidades internas son de valor fijo (no cambian con la tensión) y no hay tiempos de almacenamiento ni efectos de segunda orden. No hay líneas de transmisión ni análisis de ruido. De .step solo se admite la forma «param NOMBRE list …»; en las expresiones entre llaves no hay funciones (sqrt, exp…).",
-          "La mezcla de digital y analógico se hace con las piezas de «Digital (mixto)» de la hoja analógica. Los circuitos de la pestaña Circuito (con sus buses, memorias y bloques propios) no se pueden llevar a la hoja analógica, ni al revés. Las piezas digitales mixtas no tienen retardos ni corrientes de fabricante, y no existen en las listas de conexiones.",
+          "La mezcla de digital y analógico se hace con las piezas de «Digital (mixto)» de la hoja analógica. Un circuito de la pestaña Circuito se lleva a la hoja analógica guardándolo como bloque (hasta 8 entradas y 8 salidas de un bit; los buses no pasan); al revés no se puede. Las piezas digitales mixtas no tienen retardos ni corrientes de fabricante, y no existen en las listas de conexiones.",
           "Los buses van de 2 a 16 bits. Retocar un bloque crea una versión nueva: los que ya están puestos no cambian, y no se pasan de un proyecto a otro. El texto libre está en la hoja analógica, no en la digital.",
           "El osciloscopio tiene dos canales referidos a tierra (para una tensión entre dos puntos, usa la sonda diferencial). «En vivo» repite la simulación entera a cada cambio: no es un tiempo que corre sin parar, y en circuitos grandes puede ir lento. No hay tiristores, triacs, relés ni reguladores integrados."]:
     story.append(Paragraph(t, step, bulletText="•"))

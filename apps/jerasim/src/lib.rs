@@ -829,7 +829,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Digital en el analógico",
-        "En la hoja analógica, la familia «Digital (mixto)» tiene puertas, un inversor con histéresis, un biestable D, un contador de 4 bits y el temporizador 555. Leen tensiones: una entrada vale 1 por encima de la mitad de la «Tensión del 1», y la salida da 0 V o esa tensión. Se cablean con resistencias y condensadores como cualquier pieza; mira los ejemplos del 555 y del contador con la escalera R-2R.",
+        "En la hoja analógica, la familia «Digital (mixto)» tiene puertas, un inversor con histéresis, un biestable D, un contador de 4 bits y el temporizador 555. Leen tensiones: una entrada vale 1 por encima de la mitad de la «Tensión del 1», y la salida da 0 V o esa tensión. Se cablean con resistencias y condensadores como cualquier pieza; mira los ejemplos del 555 y del contador con la escalera R-2R. Un circuito guardado como bloque en la pestaña Circuito aparece aquí en «Mis bloques digitales» y se usa como una pieza más (hasta 8 entradas y 8 salidas).",
     ),
     (
         "Estudiar y entregar",
