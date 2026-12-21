@@ -793,6 +793,10 @@ const HELP: &[(&str, &str)] = &[
         "Generador de funciones, multímetro, osciloscopio, analizador de Bode y vatímetro se cablean como una pieza más. El multímetro va en paralelo para tensión y en serie para corriente, y enseña el número en su pantalla al simular. Selecciona el osciloscopio y pulsa «Ver pantalla»: tiene tiempo por división, voltios por división, disparo y modo XY. El vatímetro lleva la corriente en serie (I+, I-) y la tensión en paralelo (V+, V-). En el tiempo leen la segunda mitad de lo simulado: simula varios periodos.",
     ),
     (
+        "Digital en el analógico",
+        "En la hoja analógica, la familia «Digital (mixto)» tiene puertas, un inversor con histéresis, un biestable D, un contador de 4 bits y el temporizador 555. Leen tensiones: una entrada vale 1 por encima de la mitad de la «Tensión del 1», y la salida da 0 V o esa tensión. Se cablean con resistencias y condensadores como cualquier pieza; mira los ejemplos del 555 y del contador con la escalera R-2R.",
+    ),
+    (
         "Ejemplos",
         "Los ejemplos van por asignatura y por tema, en el orden de los Apuntes: Análisis de circuitos, Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación electrónica, Electrónica digital y Regulación automática. Junto a cada tema, «Guía» abre su página (pide la contraseña de los Apuntes).",
     ),

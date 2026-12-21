@@ -1121,3 +1121,85 @@ fn the_examples_with_instruments_give_the_textbook_numbers() {
     let peak = |name: &str| traces.iter().find(|t| t.name == name).unwrap().y.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     assert!((peak("V(OSC1.A)") - 1.0).abs() < 0.01 && peak("V(OSC1.B)") > 0.9 && peak("V(OSC1.B)") < 1.0);
 }
+
+// ---------------------------------------------------------------- digital among analog
+
+#[test]
+fn digital_parts_work_among_analog_ones() {
+    let run = |name: &str| analog(name).run().unwrap();
+    let freq = |out: &Output, name: &str| {
+        let (x, y) = trace(out, name);
+        jerasim_engine::analog::measure(x, y).unwrap()
+    };
+    // The timer: f = 1/(ln2·(Ra + 2Rb)·C) = 5841 Hz, high (Ra + Rb)/(Ra + 2Rb) of the time,
+    // and the capacitor swings between one and two thirds of the supply.
+    let out = run("Temporizador 555");
+    // The first cycle is longer (the capacitor starts empty): measure after it.
+    let (x, y) = trace(&out, "V(sal)");
+    let from = x.iter().position(|t| *t > 0.24e-3).unwrap();
+    let m = jerasim_engine::analog::measure(&x[from..], &y[from..]).unwrap();
+    assert!((m.freq.unwrap() - 5841.0).abs() < 60.0, "{:?}", m.freq);
+    let cycles: Vec<f64> = x[from..].iter().zip(&y[from..]).filter(|(t, _)| **t <= x[from] + 4.0 / m.freq.unwrap()).map(|(_, v)| *v / 5.0).collect();
+    let duty = cycles.iter().sum::<f64>() / cycles.len() as f64;
+    assert!((duty - 0.595).abs() < 0.02, "{duty}");
+    let (x, vc) = trace(&out, "V(vc)");
+    let late: Vec<f64> = x.iter().zip(vc).filter(|(t, _)| **t > 0.3e-3).map(|(_, v)| *v).collect();
+    let (lo, hi) = late.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    assert!((lo - 5.0 / 3.0).abs() < 0.05 && (hi - 10.0 / 3.0).abs() < 0.05, "{lo} {hi}");
+    // The inverter with hysteresis: f = 1/(2·ln2·R·C) = 721 Hz.
+    let out = run("Oscilador con inversor");
+    let (x, y) = trace(&out, "V(sal)");
+    let from = x.iter().position(|t| *t > 2e-3).unwrap();
+    let m = jerasim_engine::analog::measure(&x[from..], &y[from..]).unwrap();
+    assert!((m.freq.unwrap() - 721.3).abs() < 8.0, "{:?}", m.freq);
+    // The ladder: after n clock edges the output is 5·n/16 V.
+    let out = run("Contador con conversor R-2R");
+    let (x, y) = trace(&out, "V(sal)");
+    for n in [1usize, 5, 10, 15] {
+        // Edges come at 0, 1 ms, 2 ms…: the middle of the n-th high time.
+        let k = x.iter().position(|t| *t >= (n as f64 - 0.5) * 1e-3 - 1e-9).unwrap();
+        assert!((y[k] - 5.0 * n as f64 / 16.0).abs() < 0.02, "n = {n}: {}", y[k]);
+    }
+    // The flip-flop halves the clock: 1 kHz in, 500 Hz out.
+    let out = run("Divisor de frecuencia");
+    assert!((freq(&out, "V(Q)").freq.unwrap() - 500.0).abs() < 5.0);
+    assert!((freq(&out, "V(reloj)").freq.unwrap() - 1000.0).abs() < 10.0);
+
+    // Gates read voltages: a NAND of a 3 V and a 1 V input gives 5 V; with both at 3 V, 0 V.
+    // And a sweep through the inverter with hysteresis switches at 2/3 on the way up.
+    use jerasim_engine::schematic::{AnKind, PartKind as K, Schematic};
+    let mut s = Schematic::default();
+    let (va, vb, g, u, pr) = (
+        s.add(K::Vdc, [0.0, 0.0]),
+        s.add(K::Vdc, [0.0, 0.0]),
+        s.add(K::Ground, [0.0, 0.0]),
+        s.add(K::GateNand, [0.0, 0.0]),
+        s.add(K::Probe, [0.0, 0.0]),
+    );
+    let sch = s.add(K::Schmitt, [0.0, 0.0]);
+    let pr2 = s.add(K::Probe, [0.0, 0.0]);
+    s.part_mut(pr).unwrap().label = "y".into();
+    s.part_mut(pr2).unwrap().label = "h".into();
+    for (a, b) in
+        [((va, 0), (u, 0)), ((vb, 0), (u, 1)), ((va, 1), (g, 0)), ((vb, 1), (g, 0)), ((u, 2), (pr, 0)), ((va, 0), (sch, 0)), ((sch, 1), (pr2, 0))]
+    {
+        s.connect(a, b);
+    }
+    let y = |s: &Schematic| match s.run().unwrap() {
+        Output::Op { lines, .. } => lines.iter().find(|l| l.0 == "V(y)").unwrap().1.clone(),
+        _ => panic!(),
+    };
+    s.part_mut(va).unwrap().params = vec!["3".into()];
+    s.part_mut(vb).unwrap().params = vec!["1".into()];
+    assert_eq!(y(&s), "5 V");
+    s.part_mut(vb).unwrap().params = vec!["3".into()];
+    assert_eq!(y(&s), "0 V");
+    s.analysis.kind = AnKind::Dc;
+    s.analysis.source = s.part(va).unwrap().label.clone();
+    s.analysis.from = "0".into();
+    s.analysis.to = "5".into();
+    let out = s.run().unwrap();
+    let (x, h) = trace(&out, "V(h)");
+    let flip = x[h.iter().position(|v| *v < 2.5).unwrap()];
+    assert!((flip - 10.0 / 3.0).abs() < 0.06, "{flip}");
+}

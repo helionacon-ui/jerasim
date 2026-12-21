@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 0.7 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 0.8 · digital y analógica")
 
 
 def page(c, doc):
@@ -279,6 +279,18 @@ H2("Multímetro y vatímetro")
 pic("an_vatimetro", "230 V eficaces sobre 100 Ω en serie con una bobina de 100 Ω de reactancia: 264,5 W, 374 VA y factor de potencia 0,707. El multímetro, en V alterna, mide la bobina.", 0.9)
 P("En <b>Punto de trabajo</b> leen el valor de continua. En <b>Transitorio</b> leen la <b>segunda mitad</b> de lo simulado, para dejar pasar el arranque, y en periodos enteros si la señal se repite: «continua» es la media y «alterna» el valor eficaz de lo que queda al quitarla. Simula por tanto varios periodos (en el ejemplo, 200 ms para 50 Hz). En Frecuencia y Barrido no dan lectura.")
 P("El modo <b>Ohmios</b> inyecta 1 mA y mide la tensión que aparece: úsalo con el circuito sin fuentes, como un óhmetro de verdad. En una red con diodos o transistores el resultado depende de esa corriente de prueba.", note)
+H2("Digital dentro del analógico")
+pic("an_555", "Un 555 como oscilador: la salida (azul) y el condensador (naranja), que sube y baja entre 1/3 y 2/3 de la alimentación.", 0.9)
+P("La familia <b>«Digital (mixto)»</b> son piezas digitales que se ponen en la hoja analógica y se cablean con resistencias, condensadores y fuentes. Leen la tensión de sus entradas como 0 o 1 y sacan 0 V o la «Tensión del 1» (5 V si no la cambias).")
+table([["Pieza", "Terminales", "Qué hace"],
+       ["Puertas NOT, AND, OR, NAND, NOR, XOR", "A, B y la salida Y", "La entrada vale 1 por encima de la mitad de la tensión del 1."],
+       ["Inversor con histéresis", "A y la salida Y", "Baja la salida cuando la entrada pasa de 2/3 y la sube cuando baja de 1/3. Con una R y un C hace un oscilador."],
+       ["Biestable D", "D, CLK, Q y Q'", "Guarda D en el flanco de subida del reloj. Empieza en 0."],
+       ["Contador de 4 bits", "CLK, RST, Q0 a Q3", "Cuenta los flancos de subida; RST a 1 lo pone a 0 al momento."],
+       ["Temporizador 555", "VCC, GND, TRIG, THR, DIS, OUT, CTRL", "TRIG por debajo de 1/3 de VCC: salida a VCC. THR por encima de 2/3: salida a GND y DIS a GND. Lleva dentro su divisor de tres resistencias de 5 k; CTRL es el punto de 2/3."]], [0.27, 0.25, 0.48])
+pic("an_escalera", "De digital a analógico: un contador y una red R-2R dan una escalera de 5/16 V por flanco.", 0.9)
+P("<b>Cómo se simulan.</b> Cada pieza digital mira sus entradas al final de cada paso de cálculo y cambia su salida para el siguiente: ese paso es su retardo. Cuando una va a cambiar, el paso se parte (hasta 64 veces) para acertar el instante, así que los tiempos de un 555 o de un oscilador salen bien con los 1000 puntos de siempre. La salida tiene 10 Ω de resistencia.", note)
+P("En <b>Punto de trabajo</b> las piezas digitales se dejan responder unas a otras hasta que nada cambia (un oscilador no tiene punto de reposo: se queda en uno de sus dos estados). En <b>Barrido</b> recuerdan su estado de un punto al siguiente, así que la histéresis se ve al subir. En <b>Frecuencia</b> su salida es una constante: no amplifican la señal pequeña.")
 H2("Biblioteca de modelos")
 P("Al seleccionar un diodo, un transistor o un operacional aparece el botón <b>Modelo</b>, que rellena sus valores con los de un componente real:")
 table([["Tipo", "Modelos"],
@@ -355,7 +367,7 @@ P("Para que no haya sorpresas, esto es lo que <b>no</b> hace esta versión:")
 for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, y solo con los símbolos básicos (sin operacionales ni símbolos propios). El conversor está probado con archivos escritos a mano siguiendo el formato, no con una colección de esquemas reales: si uno falla, dímelo. No abre archivos de Multisim (.ms14).",
           "Los modelos son los sencillos de clase: diodo exponencial con ruptura, bipolar de Ebers-Moll, MOSFET cuadrático y operacional con ganancia, saturación y un polo. De un .model de fabricante solo se usan los parámetros que esos modelos tienen; capacidades internas, tiempos de conmutación y temperatura se ignoran. Un .subckt funciona si por dentro usa las piezas admitidas.",
           "No hay fuentes controladas por corriente (F, H), líneas de transmisión, ni análisis de ruido o paramétrico. En las listas no se admiten parámetros entre llaves ({R}) ni .param.",
-          "No se pueden mezclar piezas digitales y analógicas en un mismo circuito: son dos pestañas separadas.",
+          "La mezcla de digital y analógico se hace con las piezas de «Digital (mixto)» de la hoja analógica. Los circuitos de la pestaña Circuito (con sus buses, memorias y bloques propios) no se pueden llevar a la hoja analógica, ni al revés. Las piezas digitales mixtas no tienen retardos ni corrientes de fabricante, y no existen en las listas de conexiones.",
           "Los buses son de 4 u 8 bits (no de un ancho cualquiera). Un bloque propio no se puede abrir para editarlo desde la hoja donde está puesto, ni pasar de un proyecto a otro: se vuelve a guardar desde su circuito. No hay texto libre en la hoja.",
           "El osciloscopio tiene dos canales referidos a tierra (para una tensión entre dos puntos, usa la sonda diferencial) y enseña lo ya simulado: no corre en vivo. No hay analizador lógico, generador de palabras ni analizador de espectro como aparatos (el espectro está en las gráficas)."]:
     story.append(Paragraph(t, step, bulletText="•"))

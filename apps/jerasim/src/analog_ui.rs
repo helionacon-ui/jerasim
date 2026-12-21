@@ -1402,6 +1402,59 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
             text(20.0, 42.0, "V+");
             text(60.0, 42.0, "V-");
         }
+        K::GateNot | K::Schmitt => {
+            line(&[(0.0, 10.0), (14.0, 10.0)]);
+            case(14.0, 0.0, 44.0, 20.0);
+            if p.kind == K::Schmitt {
+                line(&[(19.0, 15.0), (33.0, 15.0), (33.0, 5.0), (40.0, 5.0)]);
+                line(&[(26.0, 15.0), (26.0, 5.0), (33.0, 5.0)]);
+            } else {
+                text(29.0, 10.0, "1");
+            }
+            circle(47.5, 10.0, 3.5);
+            line(&[(51.0, 10.0), (60.0, 10.0)]);
+        }
+        K::GateAnd | K::GateOr | K::GateNand | K::GateNor | K::GateXor => {
+            line(&[(0.0, 10.0), (12.0, 10.0)]);
+            line(&[(0.0, 30.0), (12.0, 30.0)]);
+            case(12.0, 0.0, 46.0, 40.0);
+            text(
+                29.0,
+                20.0,
+                match p.kind {
+                    K::GateAnd | K::GateNand => "&",
+                    K::GateXor => "=1",
+                    _ => "≥1",
+                },
+            );
+            if matches!(p.kind, K::GateNand | K::GateNor) {
+                circle(49.5, 20.0, 3.5);
+                line(&[(53.0, 20.0), (60.0, 20.0)]);
+            } else {
+                line(&[(46.0, 20.0), (60.0, 20.0)]);
+            }
+        }
+        K::FlipD | K::Counter4 | K::Timer555 => {
+            let [w, h] = p.kind.size();
+            let inset = if p.kind == K::Timer555 { 8.0 } else { 0.0 };
+            case(10.0, inset, w - 10.0, h - inset);
+            for pin in p.kind.pins() {
+                let [x, y] = pin.at;
+                // A short lead from the pin to the case, and its name inside.
+                let (lead, name_at) = match pin.dir {
+                    1 => ((10.0, y), (if pin.name.len() > 3 { 27.0 } else { 23.0 }, y)),
+                    0 => ((w - 10.0, y), (w - if pin.name.len() > 3 { 27.0 } else { 23.0 }, y)),
+                    3 => ((x, inset), (x, inset + 10.0)),
+                    _ => ((x, h - inset), (x, h - inset - 10.0)),
+                };
+                line(&[(x, y), lead]);
+                if pin.name == "CLK" {
+                    line(&[(10.0, y - 5.0), (17.0, y), (10.0, y + 5.0)]);
+                } else {
+                    text(name_at.0, name_at.1, pin.name);
+                }
+            }
+        }
     }
     // What a wattmeter adds to its number: apparent power and power factor.
     if let Some(r) = reading.filter(|r| !r.more.is_empty()) {
@@ -1414,9 +1467,21 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
         let size = p.size();
         let body = Rect::from_min_size(to(o), Vec2::new(size[0], size[1]) * z);
         let summary = p.summary();
-        let above = matches!(p.kind, K::OpAmp | K::Wattmeter)
-            || (matches!(p.kind, K::Resistor | K::Capacitor | K::Inductor | K::Diode | K::Led | K::Zener | K::Switch | K::Ammeter)
-                && size[0] > size[1]);
+        let above = matches!(
+            p.kind,
+            K::OpAmp
+                | K::Wattmeter
+                | K::GateNot
+                | K::Schmitt
+                | K::GateAnd
+                | K::GateOr
+                | K::GateNand
+                | K::GateNor
+                | K::GateXor
+                | K::FlipD
+                | K::Counter4
+        ) || (matches!(p.kind, K::Resistor | K::Capacitor | K::Inductor | K::Diode | K::Led | K::Zener | K::Switch | K::Ammeter)
+            && size[0] > size[1]);
         if above {
             painter.text(body.center_top() - Vec2::new(0.0, 2.0), Align2::CENTER_BOTTOM, &p.label, font.clone(), pal.text);
             painter.text(body.center_bottom() + Vec2::new(0.0, 2.0), Align2::CENTER_TOP, summary, font, pal.dim);

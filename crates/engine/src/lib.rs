@@ -434,6 +434,8 @@ const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
     ("Integrador", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-03.html", "T3 Aplicaciones lineales del operacional"),
     ("Comparador con histéresis", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-04.html", "T4 Aplicaciones no lineales"),
     ("Operacional real", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-05.html", "T5 El amplificador operacional real"),
+    ("Temporizador 555", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-11.html", "T11 Circuitos osciladores"),
+    ("Oscilador con inversor", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-11.html", "T11 Circuitos osciladores"),
     ("Analizador de Bode", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-06.html", "T6 Diagramas de Bode y filtros"),
     ("Filtro activo paso bajo", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-06.html", "T6 Diagramas de Bode y filtros"),
     (
@@ -463,6 +465,8 @@ const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
     ("Registro de desplazamiento", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T9 Registros de desplazamiento"),
     ("Acumulador de 4 bits", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T9 Registros de desplazamiento"),
     ("Contador de módulo ajustable", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T8 Contadores"),
+    ("Divisor de frecuencia con biestable D", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T8 Contadores"),
+    ("Contador con conversor R-2R", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T8 Contadores"),
     ("Detector de 101 (Mealy)", "Electrónica digital", "Electr-nica-digital", "tema-10-11.html", "T10 Circuitos secuenciales síncronos"),
     ("Detector de 101 (Moore)", "Electrónica digital", "Electr-nica-digital", "tema-10-11.html", "T10 Circuitos secuenciales síncronos"),
     ("Contador módulo 4", "Electrónica digital", "Electr-nica-digital", "tema-10-11.html", "T10 Circuitos secuenciales síncronos"),

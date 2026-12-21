@@ -25,7 +25,9 @@ abren los mismos archivos.
   con factor de potencia.
 - **Listas de conexiones** al estilo SPICE (`.model`, `.subckt`, `K`, `E`, `G`, `X`), y apertura
   de esquemas `.asc` (convertidos a lista), listas `.cir` y modelos `.lib`.
-- **Ejemplos por asignatura** (45): siguen los temas de los Apuntes de Análisis de circuitos,
+- **Digital dentro del analógico**: puertas, inversor con histéresis, biestable D, contador de
+  4 bits y temporizador 555 en la misma hoja que resistencias y condensadores.
+- **Ejemplos por asignatura** (49): siguen los temas de los Apuntes de Análisis de circuitos,
   Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación
   electrónica, Electrónica digital y Regulación automática, con enlace a la guía de cada tema.
 - **Edición**: deshacer/rehacer, selección múltiple (tocando o con recuadro), mover en grupo,
@@ -37,8 +39,9 @@ abren los mismos archivos.
 
 Los `.asc` no se redibujan (pasan a lista) y solo con símbolos básicos; no abre archivos de
 Multisim; los modelos son los sencillos de clase, así que de un `.model` de fabricante solo se
-usan los parámetros que esos modelos tienen. No mezcla digital y analógico en un circuito; los
-buses digitales son de 4 u 8 bits. El manual lo detalla en su último capítulo.
+usan los parámetros que esos modelos tienen. La mezcla de digital y analógico es con las piezas
+«Digital (mixto)» de la hoja analógica, no con los circuitos de la pestaña Circuito; los buses
+digitales son de 4 u 8 bits. El manual lo detalla en su último capítulo.
 
 ## Manual
 

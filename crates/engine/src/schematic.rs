@@ -1,7 +1,7 @@
 //! The analog schematic as the user draws it (parts with pins, wires from pin to pin), the
 //! analysis asked for, and the way from there to a netlist and to results ready to show.
 
-use crate::analog::{Elem, Netlist, Wave, format_value, parse_value};
+use crate::analog::{Elem, Logic, Netlist, Wave, format_value, parse_value};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +46,17 @@ pub enum PartKind {
     BodeMeter,
     /// Wattmeter: the power that goes through, from a voltage and a current.
     Wattmeter,
+    /// Digital parts that live among the analog ones: they read voltages as 0 or 1.
+    GateNot,
+    GateAnd,
+    GateOr,
+    GateNand,
+    GateNor,
+    GateXor,
+    Schmitt,
+    FlipD,
+    Counter4,
+    Timer555,
 }
 
 /// A pin of a part: where it is on the part (in sheet units, before turning it) and the way a
@@ -57,7 +68,7 @@ pub struct Pin {
 }
 
 impl PartKind {
-    pub const ALL: [(&'static str, &'static [PartKind]); 7] = [
+    pub const ALL: [(&'static str, &'static [PartKind]); 8] = [
         (
             "Básicos",
             &[
@@ -77,6 +88,21 @@ impl PartKind {
         ("Transistores y amplificadores", &[PartKind::Npn, PartKind::Pnp, PartKind::Nmos, PartKind::Pmos, PartKind::OpAmp]),
         ("Medida", &[PartKind::Probe, PartKind::ProbeDiff, PartKind::Ammeter]),
         ("Instrumentos", &[PartKind::Generator, PartKind::Multimeter, PartKind::Scope, PartKind::BodeMeter, PartKind::Wattmeter]),
+        (
+            "Digital (mixto)",
+            &[
+                PartKind::GateNot,
+                PartKind::GateAnd,
+                PartKind::GateOr,
+                PartKind::GateNand,
+                PartKind::GateNor,
+                PartKind::GateXor,
+                PartKind::Schmitt,
+                PartKind::FlipD,
+                PartKind::Counter4,
+                PartKind::Timer555,
+            ],
+        ),
     ];
 
     /// The kind of library model that fits this part, if any.
@@ -125,6 +151,16 @@ impl PartKind {
             PartKind::Scope => "Osciloscopio",
             PartKind::BodeMeter => "Analizador de Bode",
             PartKind::Wattmeter => "Vatímetro",
+            PartKind::GateNot => "Puerta NOT",
+            PartKind::GateAnd => "Puerta AND",
+            PartKind::GateOr => "Puerta OR",
+            PartKind::GateNand => "Puerta NAND",
+            PartKind::GateNor => "Puerta NOR",
+            PartKind::GateXor => "Puerta XOR",
+            PartKind::Schmitt => "Inversor con histéresis",
+            PartKind::FlipD => "Biestable D",
+            PartKind::Counter4 => "Contador de 4 bits",
+            PartKind::Timer555 => "Temporizador 555",
         }
     }
 
@@ -154,6 +190,7 @@ impl PartKind {
             PartKind::Scope => "OSC",
             PartKind::BodeMeter => "AB",
             PartKind::Wattmeter => "W",
+            _ => "U",
         }
     }
 
@@ -174,6 +211,16 @@ impl PartKind {
                 ("Continua (V)", "0"),
                 ("Ciclo de trabajo (%)", "50"),
             ],
+            PartKind::Timer555 => &[],
+            PartKind::GateNot
+            | PartKind::GateAnd
+            | PartKind::GateOr
+            | PartKind::GateNand
+            | PartKind::GateNor
+            | PartKind::GateXor
+            | PartKind::Schmitt
+            | PartKind::FlipD
+            | PartKind::Counter4 => &[("Tensión del 1 (V)", "5")],
             PartKind::Multimeter => &[("Modo (1 V continua, 2 V alterna, 3 A continua, 4 A alterna, 5 ohmios)", "1")],
             PartKind::Scope => &[
                 ("Tiempo por división (s, 0 = automático)", "0"),
@@ -225,6 +272,11 @@ impl PartKind {
             PartKind::Ammeter => [40.0, 40.0],
             PartKind::Generator | PartKind::Multimeter => [60.0, 60.0],
             PartKind::Scope | PartKind::BodeMeter | PartKind::Wattmeter => [80.0, 60.0],
+            PartKind::GateNot | PartKind::Schmitt => [60.0, 20.0],
+            PartKind::GateAnd | PartKind::GateOr | PartKind::GateNand | PartKind::GateNor | PartKind::GateXor => [60.0, 40.0],
+            PartKind::FlipD => [60.0, 60.0],
+            PartKind::Counter4 => [80.0, 130.0],
+            PartKind::Timer555 => [100.0, 120.0],
         }
     }
 
@@ -248,6 +300,28 @@ impl PartKind {
             PartKind::Multimeter => vec![p("+", 10.0, 60.0, 2), p("-", 50.0, 60.0, 2)],
             PartKind::Scope => vec![p("A", 0.0, 20.0, 1), p("B", 0.0, 40.0, 1)],
             PartKind::BodeMeter => vec![p("ent", 0.0, 20.0, 1), p("sal", 0.0, 40.0, 1)],
+            PartKind::GateNot | PartKind::Schmitt => vec![p("A", 0.0, 10.0, 1), p("Y", 60.0, 10.0, 0)],
+            PartKind::GateAnd | PartKind::GateOr | PartKind::GateNand | PartKind::GateNor | PartKind::GateXor => {
+                vec![p("A", 0.0, 10.0, 1), p("B", 0.0, 30.0, 1), p("Y", 60.0, 20.0, 0)]
+            }
+            PartKind::FlipD => vec![p("D", 0.0, 10.0, 1), p("CLK", 0.0, 50.0, 1), p("Q", 60.0, 10.0, 0), p("Q'", 60.0, 50.0, 0)],
+            PartKind::Counter4 => vec![
+                p("CLK", 0.0, 20.0, 1),
+                p("RST", 0.0, 110.0, 1),
+                p("Q0", 80.0, 20.0, 0),
+                p("Q1", 80.0, 50.0, 0),
+                p("Q2", 80.0, 80.0, 0),
+                p("Q3", 80.0, 110.0, 0),
+            ],
+            PartKind::Timer555 => vec![
+                p("VCC", 50.0, 0.0, 3),
+                p("GND", 50.0, 120.0, 2),
+                p("TRIG", 0.0, 90.0, 1),
+                p("THR", 0.0, 60.0, 1),
+                p("DIS", 0.0, 30.0, 1),
+                p("OUT", 100.0, 40.0, 0),
+                p("CTRL", 100.0, 80.0, 0),
+            ],
             PartKind::Wattmeter => vec![p("V+", 20.0, 60.0, 2), p("V-", 60.0, 60.0, 2), p("I+", 0.0, 20.0, 1), p("I-", 80.0, 20.0, 0)],
         }
     }
@@ -311,6 +385,7 @@ impl Part {
                 }
             }
             PartKind::Vcvs | PartKind::Vccs => format!("×{}", get(0)),
+            PartKind::Timer555 => "555".into(),
             PartKind::Generator => {
                 let shape = match get(0).trim() {
                     "2" => "cuadrada",
@@ -663,6 +738,41 @@ impl Schematic {
                 PartKind::BodeMeter => {
                     ratios.push((p.label.clone(), n(0), n(1)));
                     continue;
+                }
+                PartKind::GateNot
+                | PartKind::GateAnd
+                | PartKind::GateOr
+                | PartKind::GateNand
+                | PartKind::GateNor
+                | PartKind::GateXor
+                | PartKind::Schmitt
+                | PartKind::FlipD
+                | PartKind::Counter4 => {
+                    let (kind, ins, outs) = match p.kind {
+                        PartKind::GateNot => (Logic::Not, 1, 1),
+                        PartKind::Schmitt => (Logic::Schmitt, 1, 1),
+                        PartKind::GateAnd => (Logic::And, 2, 1),
+                        PartKind::GateOr => (Logic::Or, 2, 1),
+                        PartKind::GateNand => (Logic::Nand, 2, 1),
+                        PartKind::GateNor => (Logic::Nor, 2, 1),
+                        PartKind::GateXor => (Logic::Xor, 2, 1),
+                        PartKind::FlipD => (Logic::FlipD, 2, 2),
+                        _ => (Logic::Counter, 2, 4),
+                    };
+                    let (mut i, mut o) = ([0; 5], [0; 4]);
+                    for (k, node) in i.iter_mut().enumerate().take(ins) {
+                        *node = n(k as u8);
+                    }
+                    for (k, node) in o.iter_mut().enumerate().take(outs) {
+                        *node = n((ins + k) as u8);
+                    }
+                    Elem::Logic { kind, ins: i, outs: o, vh: positive(0)? }
+                }
+                PartKind::Timer555 => {
+                    // Its divider is real: three resistors of 5k from VCC to GND, CTRL at two thirds.
+                    net.elems.push((format!("{}.ra", p.label), Elem::R { a: n(0), b: n(6), r: 5e3 }));
+                    net.elems.push((format!("{}.rb", p.label), Elem::R { a: n(6), b: n(1), r: 10e3 }));
+                    Elem::Logic { kind: Logic::Timer, ins: [n(2), n(3), n(6), n(1), n(0)], outs: [n(5), n(4), 0, 0], vh: 0.0 }
                 }
                 PartKind::Wattmeter => {
                     watts.push((p.label.clone(), n(0), n(1), net.elems.len()));
@@ -1181,6 +1291,63 @@ impl Draw {
 fn more_examples() -> Vec<(&'static str, Schematic)> {
     use PartKind as K;
     let mut out = Vec::new();
+
+    // The timer as an oscillator: f = 1.44 / ((Ra + 2·Rb)·C) = 5.84 kHz, high 59.5 % of the time.
+    let mut d = Draw::new();
+    let v = d.part(K::Vdc, 40.0, 130.0, 0, &["5"]);
+    let ra = d.part(K::Resistor, 150.0, 30.0, 1, &["4.7k"]);
+    let rb = d.part(K::Resistor, 150.0, 120.0, 1, &["10k"]);
+    let c = d.part(K::Capacitor, 150.0, 210.0, 1, &["10n"]);
+    let t = d.part(K::Timer555, 260.0, 80.0, 0, &[]);
+    d.wires(&[((v, 0), (ra, 0)), ((ra, 0), (t, 0)), ((ra, 1), (t, 4)), ((ra, 1), (rb, 0)), ((rb, 1), (t, 3)), ((t, 3), (t, 2)), ((rb, 1), (c, 0))]);
+    d.ground(220.0, 310.0, &[(v, 1), (c, 1), (t, 1)]);
+    d.probe("sal", 430.0, 120.0, (t, 5));
+    d.probe("vc", 200.0, 220.0, (c, 0));
+    out.push(("Temporizador 555 astable", d.done(AnKind::Tran, |a| a.stop = "1m".into())));
+
+    // An inverter with hysteresis, R and C: it swings between 1/3 and 2/3, f = 1/(2·ln2·R·C) = 721 Hz.
+    let mut d = Draw::new();
+    let u = d.part(K::Schmitt, 200.0, 120.0, 0, &["5"]);
+    let r = d.part(K::Resistor, 200.0, 50.0, 0, &["10k"]);
+    let c = d.part(K::Capacitor, 130.0, 170.0, 1, &["100n"]);
+    d.wires(&[((r, 0), (u, 0)), ((r, 1), (u, 1)), ((c, 0), (u, 0))]);
+    d.ground(120.0, 260.0, &[(c, 1)]);
+    d.probe("sal", 320.0, 120.0, (u, 1));
+    d.probe("vc", 60.0, 120.0, (u, 0));
+    out.push(("Oscilador con inversor de histéresis", d.done(AnKind::Tran, |a| a.stop = "10m".into())));
+
+    // Digital into analog: a counter and an R-2R ladder make a staircase of 5/16 V a step.
+    let mut d = Draw::new();
+    let v = d.part(K::Vpulse, 30.0, 130.0, 0, &["0", "5", "1m", "0.5m", "1u"]);
+    let ct = d.part(K::Counter4, 120.0, 80.0, 0, &["5"]);
+    d.wire((v, 0), (ct, 0));
+    let mut rows = Vec::new();
+    for k in 0..4u8 {
+        // Q3, the bit that weighs most, on the top row.
+        let r = d.part(K::Resistor, 280.0, 30.0 + 60.0 * k as f32, 0, &["20k"]);
+        d.wire((ct, 5 - k), (r, 0));
+        rows.push(r);
+    }
+    for k in 0..3 {
+        let r = d.part(K::Resistor, 400.0, 40.0 + 60.0 * k as f32, 1, &["10k"]);
+        d.wires(&[((rows[k], 1), (r, 0)), ((r, 1), (rows[k + 1], 1))]);
+    }
+    let end = d.part(K::Resistor, 400.0, 220.0, 1, &["20k"]);
+    d.wire((rows[3], 1), (end, 0));
+    d.ground(230.0, 350.0, &[(v, 1), (ct, 1), (end, 1)]);
+    d.probe("reloj", 60.0, 60.0, (v, 0));
+    d.probe("sal", 480.0, 30.0, (rows[0], 1));
+    out.push(("Contador con conversor R-2R: escalera", d.done(AnKind::Tran, |a| a.stop = "16m".into())));
+
+    // A flip-flop that takes its own Q' halves the frequency of the clock.
+    let mut d = Draw::new();
+    let v = d.part(K::Vpulse, 40.0, 130.0, 0, &["0", "5", "1m", "0.5m", "1u"]);
+    let ff = d.part(K::FlipD, 180.0, 80.0, 0, &["5"]);
+    d.wires(&[((v, 0), (ff, 1)), ((ff, 3), (ff, 0))]);
+    d.ground(60.0, 240.0, &[(v, 1)]);
+    d.probe("reloj", 100.0, 60.0, (v, 0));
+    d.probe("Q", 300.0, 80.0, (ff, 2));
+    out.push(("Divisor de frecuencia con biestable D", d.done(AnKind::Tran, |a| a.stop = "8m".into())));
 
     // The bench of the lab: a square wave into an RC, both sides on the oscilloscope.
     let mut d = Draw::new();

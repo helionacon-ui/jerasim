@@ -132,6 +132,105 @@ pub enum Elem {
         l2: f64,
         k: f64,
     },
+    /// A digital part among the analog ones. It reads its inputs as 0 or 1 at the end of each
+    /// step and drives its outputs during the next one, so it answers one step late (its delay).
+    /// `ins` and `outs` are nodes, as many as the kind uses; `vh` is the voltage of a 1.
+    Logic {
+        kind: Logic,
+        ins: [usize; 5],
+        outs: [usize; 4],
+        vh: f64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Logic {
+    Not,
+    And,
+    Or,
+    Nand,
+    Nor,
+    Xor,
+    /// An inverter that switches at 2/3 on the way up and at 1/3 on the way down.
+    Schmitt,
+    /// Inputs D and CLK; outputs Q and Q'. It takes D on the rising edge.
+    FlipD,
+    /// Inputs CLK and RST (at 1 it clears at once); outputs Q0 to Q3.
+    Counter,
+    /// The classic timer. Inputs TRIG, THR, CTRL, GND and VCC; outputs OUT and DIS. Below half
+    /// of CTRL at TRIG the output goes to VCC; above CTRL at THR it goes to GND and DIS with it.
+    Timer,
+}
+
+/// The output resistance of a digital part.
+const ROUT: f64 = 10.0;
+
+impl Logic {
+    /// Its state after a step, from the one it had and the voltages before and after.
+    fn next(self, state: u32, ins: &[usize; 5], vh: f64, before: &dyn Fn(usize) -> f64, now: &dyn Fn(usize) -> f64) -> u32 {
+        let th = vh / 2.0;
+        let hi = |k: usize| now(ins[k]) > th;
+        let edge = |k: usize| before(ins[k]) <= th && now(ins[k]) > th;
+        match self {
+            Logic::Not => u32::from(!hi(0)),
+            Logic::And => u32::from(hi(0) && hi(1)),
+            Logic::Or => u32::from(hi(0) || hi(1)),
+            Logic::Nand => u32::from(!(hi(0) && hi(1))),
+            Logic::Nor => u32::from(!(hi(0) || hi(1))),
+            Logic::Xor => u32::from(hi(0) != hi(1)),
+            Logic::Schmitt => {
+                let v = now(ins[0]);
+                if v > vh * 2.0 / 3.0 {
+                    0
+                } else if v < vh / 3.0 {
+                    1
+                } else {
+                    state
+                }
+            }
+            Logic::FlipD => {
+                if edge(1) {
+                    u32::from(before(ins[0]) > th)
+                } else {
+                    state
+                }
+            }
+            Logic::Counter => {
+                if hi(1) {
+                    0
+                } else if edge(0) {
+                    (state + 1) & 15
+                } else {
+                    state
+                }
+            }
+            Logic::Timer => {
+                let rel = |k: usize| now(ins[k]) - now(ins[3]);
+                if rel(0) < rel(2) / 2.0 {
+                    1
+                } else if rel(1) > rel(2) {
+                    0
+                } else {
+                    state
+                }
+            }
+        }
+    }
+    /// Whether output `j` is at 1 in a state.
+    fn out(self, state: u32, j: usize) -> bool {
+        match self {
+            Logic::FlipD => (state & 1 == 1) == (j == 0),
+            Logic::Counter => state >> j & 1 == 1,
+            _ => state & 1 == 1,
+        }
+    }
+    fn outputs(self) -> usize {
+        match self {
+            Logic::FlipD => 2,
+            Logic::Counter => 4,
+            _ => 1,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -332,6 +431,8 @@ struct Memory {
     x: Vec<f64>,
     /// The current of each capacitor (by element).
     icap: Vec<f64>,
+    /// The state of each digital part (by element).
+    logic: Vec<u32>,
 }
 
 /// The result of an analysis over time or over a swept source: the solutions, one per point.
@@ -392,7 +493,7 @@ impl Netlist {
         }
     }
 
-    fn build(&self, x: &[f64], mode: Mode, mem: Option<&Memory>) -> Sys {
+    fn build(&self, x: &[f64], mode: Mode, mem: Option<&Memory>, logic: &[u32]) -> Sys {
         let (branches, size) = self.layout();
         let mut s = Sys::new(size);
         let at = |n: usize| ix(n).map_or(0.0, |i| x[i]);
@@ -518,6 +619,25 @@ impl Netlist {
                     s.add(br, ix(n), g);
                     s.rhs(br, vsat * th - g * vd);
                 }
+                Elem::Logic { kind, ins, outs, vh } => {
+                    let state = logic.get(k).copied().unwrap_or(0);
+                    if kind == Logic::Timer {
+                        // The output goes to VCC or to GND through a switch; DIS, to GND or nowhere.
+                        let (gnd, vcc) = (ix(ins[3]), ix(ins[4]));
+                        s.conductance(ix(outs[0]), if state == 1 { vcc } else { gnd }, 1.0 / ROUT);
+                        if state == 0 {
+                            s.conductance(ix(outs[1]), gnd, 1.0 / ROUT);
+                        }
+                    } else {
+                        for (j, out) in outs.iter().take(kind.outputs()).enumerate() {
+                            s.add(ix(*out), ix(*out), 1.0 / ROUT);
+                            if kind.out(state, j) {
+                                let scale = if let Mode::Dc { scale } = mode { scale } else { 1.0 };
+                                s.rhs(ix(*out), vh * scale / ROUT);
+                            }
+                        }
+                    }
+                }
             }
         }
         s
@@ -550,10 +670,27 @@ impl Netlist {
         v
     }
 
-    fn newton(&self, mut x: Vec<f64>, mode: Mode, mem: Option<&Memory>) -> Option<Vec<f64>> {
+    /// The state of every digital part after a step from `before` to `now`.
+    fn logic_next(&self, state: &[u32], before: &[f64], now: &[f64]) -> Vec<u32> {
+        let (b, n) = (|node: usize| self.volt(before, node), |node: usize| self.volt(now, node));
+        self.elems
+            .iter()
+            .enumerate()
+            .map(|(k, (_, e))| match e {
+                Elem::Logic { kind, ins, vh, .. } => kind.next(state.get(k).copied().unwrap_or(0), ins, *vh, &b, &n),
+                _ => 0,
+            })
+            .collect()
+    }
+
+    fn has_logic(&self) -> bool {
+        self.elems.iter().any(|(_, e)| matches!(e, Elem::Logic { .. }))
+    }
+
+    fn newton(&self, mut x: Vec<f64>, mode: Mode, mem: Option<&Memory>, logic: &[u32]) -> Option<Vec<f64>> {
         let linear = self.linear();
         for _ in 0..400 {
-            let s = self.build(&x, mode, mem);
+            let s = self.build(&x, mode, mem, logic);
             let next = solve(s.a, s.b)?;
             if linear {
                 return Some(next);
@@ -584,19 +721,42 @@ impl Netlist {
     }
 
     fn op_from(&self, guess: Option<Vec<f64>>) -> Result<Vec<f64>, String> {
+        self.op_logic(guess, None).map(|r| r.0)
+    }
+
+    /// The operating point together with the state the digital parts settle in: they start
+    /// from `state` (or all at 0) and are let to answer one another until nothing changes.
+    /// A ring that never settles is left where it is after a while.
+    fn op_logic(&self, guess: Option<Vec<f64>>, state: Option<Vec<u32>>) -> Result<(Vec<f64>, Vec<u32>), String> {
+        let mut state = state.filter(|s| s.len() == self.elems.len()).unwrap_or_else(|| vec![0; self.elems.len()]);
+        let mut x = self.op_with(guess, &state)?;
+        if self.has_logic() {
+            for _ in 0..64 {
+                let next = self.logic_next(&state, &x, &x);
+                if next == state {
+                    break;
+                }
+                state = next;
+                x = self.op_with(Some(x), &state)?;
+            }
+        }
+        Ok((x, state))
+    }
+
+    fn op_with(&self, guess: Option<Vec<f64>>, logic: &[u32]) -> Result<Vec<f64>, String> {
         let (_, size) = self.layout();
         if size == 0 {
             return Ok(Vec::new());
         }
         let start = guess.filter(|g| g.len() == size).unwrap_or_else(|| vec![0.0; size]);
-        if let Some(x) = self.newton(start, Mode::Dc { scale: 1.0 }, None) {
+        if let Some(x) = self.newton(start, Mode::Dc { scale: 1.0 }, None, logic) {
             return Ok(x);
         }
         // Raise the sources little by little, each solution the start of the next.
         for steps in [10, 50, 200] {
             let mut x = Some(vec![0.0; size]);
             for k in 1..=steps {
-                x = x.and_then(|x| self.newton(x, Mode::Dc { scale: k as f64 / steps as f64 }, None));
+                x = x.and_then(|x| self.newton(x, Mode::Dc { scale: k as f64 / steps as f64 }, None, logic));
             }
             if let Some(x) = x {
                 return Ok(x);
@@ -607,7 +767,7 @@ impl Netlist {
 
     fn step(&self, mem: &mut Memory, t: f64, h: f64, trap: bool, depth: u32) -> Result<(), String> {
         let mode = Mode::Tran { t, h, trap };
-        match self.newton(mem.x.clone(), mode, Some(mem)) {
+        match self.newton(mem.x.clone(), mode, Some(mem), &mem.logic) {
             Some(x) => {
                 for (k, (_, e)) in self.elems.iter().enumerate() {
                     if let Elem::C { a, b, c } = *e {
@@ -630,18 +790,28 @@ impl Netlist {
     /// One output interval, in as many smaller steps as it takes: the step is tried whole and
     /// in two halves, and where the two disagree each half is done the same way.
     fn advance(&self, mem: &mut Memory, t: f64, h: f64, depth: u32) -> Result<(), String> {
-        if self.elems.iter().all(|(_, e)| !matches!(e, Elem::C { .. } | Elem::L { .. } | Elem::Xfmr { .. })) {
-            return self.step(mem, t, h, true, 0);
+        let reactive = self.elems.iter().any(|(_, e)| matches!(e, Elem::C { .. } | Elem::L { .. } | Elem::Xfmr { .. }));
+        let mut done = mem.clone();
+        let mut good = true;
+        if reactive {
+            let mut whole = mem.clone();
+            self.step(&mut whole, t, h, true, 0)?;
+            self.step(&mut done, t - h / 2.0, h / 2.0, true, 0)?;
+            self.step(&mut done, t, h / 2.0, true, 0)?;
+            let scale = done.x.iter().fold(1.0_f64, |m, v| m.max(v.abs()));
+            let error = whole.x.iter().zip(&done.x).fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+            good = error <= 1e-3 * scale || depth >= 5;
+        } else {
+            self.step(&mut done, t, h, true, 0)?;
         }
-        let mut whole = mem.clone();
-        self.step(&mut whole, t, h, true, 0)?;
-        let mut halves = mem.clone();
-        self.step(&mut halves, t - h / 2.0, h / 2.0, true, 0)?;
-        self.step(&mut halves, t, h / 2.0, true, 0)?;
-        let scale = halves.x.iter().fold(1.0_f64, |m, v| m.max(v.abs()));
-        let error = whole.x.iter().zip(&halves.x).fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
-        if error <= 1e-3 * scale || depth >= 5 {
-            *mem = halves;
+        // A digital part that changes inside the step: halve it to find when, down to h/64.
+        let logic = if self.has_logic() { self.logic_next(&mem.logic, &mem.x, &done.x) } else { Vec::new() };
+        let switched = !logic.is_empty() && logic != mem.logic;
+        if (good && !switched) || (good && depth >= 6) || depth >= 8 {
+            *mem = done;
+            if switched {
+                mem.logic = logic;
+            }
             return Ok(());
         }
         self.advance(mem, t - h / 2.0, h / 2.0, depth + 1)?;
@@ -653,8 +823,8 @@ impl Netlist {
         if stop.is_nan() || stop <= 0.0 || points == 0 {
             return Err("el tiempo final debe ser mayor que cero".into());
         }
-        let x0 = self.op()?;
-        let mut mem = Memory { x: x0.clone(), icap: vec![0.0; self.elems.len()] };
+        let (x0, logic) = self.op_logic(None, None)?;
+        let mut mem = Memory { x: x0.clone(), icap: vec![0.0; self.elems.len()], logic };
         let h = stop / points as f64;
         let mut out = Sweep { x: vec![0.0], sol: vec![x0] };
         for k in 1..=points {
@@ -676,17 +846,19 @@ impl Netlist {
     pub fn dc_sweep(&self, elem: usize, from: f64, to: f64, points: usize) -> Result<Sweep, String> {
         let mut work = self.clone();
         let mut out = Sweep::default();
-        let mut last = None;
+        let (mut last, mut state) = (None, None);
         for k in 0..=points.max(1) {
             let v = from + (to - from) * k as f64 / points.max(1) as f64;
             match work.elems.get_mut(elem).map(|e| &mut e.1) {
                 Some(Elem::V { wave, .. }) | Some(Elem::I { wave, .. }) => *wave = Wave::Dc(v),
                 _ => return Err("el barrido necesita una fuente".into()),
             }
-            let x = work.op_from(last.take())?;
+            // The digital parts keep their state from one point to the next: hysteresis shows.
+            let (x, logic) = work.op_logic(last.take(), state.take())?;
             out.x.push(v);
             out.sol.push(x.clone());
             last = Some(x);
+            state = Some(logic);
         }
         Ok(out)
     }
@@ -697,9 +869,9 @@ impl Netlist {
         if f1.is_nan() || f2.is_nan() || f1 <= 0.0 || f2 <= f1 {
             return Err("las frecuencias deben ser mayores que cero y la final mayor que la inicial".into());
         }
-        let x = self.op()?;
+        let (x, logic) = self.op_logic(None, None)?;
         let (branches, size) = self.layout();
-        let jac = self.build(&x, Mode::Dc { scale: 1.0 }, None);
+        let jac = self.build(&x, Mode::Dc { scale: 1.0 }, None, &logic);
         let mut out = Ac::default();
         for k in 0..points.max(2) {
             let f = f1 * (f2 / f1).powf(k as f64 / (points.max(2) - 1) as f64);
