@@ -180,6 +180,12 @@ fn key(c: &Circuit) -> u64 {
 }
 
 impl CircuitUi {
+    /// The circuit was put back as it was: what is selected may be gone.
+    pub fn after_undo(&mut self) {
+        self.wire_from = None;
+        self.table = None;
+    }
+
     pub fn reset(&mut self) {
         self.sel = None;
         self.wire_from = None;
@@ -302,6 +308,7 @@ impl CircuitUi {
                     return;
                 };
                 let mut delete = false;
+                let mut duplicate = false;
                 let mut resize: Option<Kind> = None;
                 if let Some(x) = c.comp_mut(id) {
                     ui.label(RichText::new(x.kind.title()).strong());
@@ -337,6 +344,7 @@ impl CircuitUi {
                         }
                         _ => {}
                     }
+                    duplicate = ui.button("Duplicar").clicked();
                     if ui.button("Borrar").clicked() {
                         delete = true;
                     }
@@ -346,6 +354,13 @@ impl CircuitUi {
                 }
                 if resize.is_some() {
                     c.prune();
+                }
+                if duplicate && let Some(old) = c.comp(id).cloned() {
+                    let new = c.add(old.kind, [old.pos[0] + 30.0, old.pos[1] + 30.0], "");
+                    if let Some(x) = c.comp_mut(new) {
+                        (x.period, x.mem, x.on) = (old.period, old.mem, old.on);
+                    }
+                    self.sel = Some(new);
                 }
                 if delete {
                     c.remove(id);

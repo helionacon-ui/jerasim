@@ -331,7 +331,7 @@ fn diode_and_rectifier() {
         elems: vec![
             ("V1".into(), Elem::V { p: 1, n: 0, wave: Wave::Dc(5.0), ac: 0.0 }),
             ("R1".into(), Elem::R { a: 1, b: 2, r: 1e3 }),
-            ("D1".into(), Elem::D { a: 2, k: 0, is: 1e-14, n: 1.0 }),
+            ("D1".into(), Elem::D { a: 2, k: 0, is: 1e-14, n: 1.0, bv: 0.0 }),
         ],
     };
     let x = net.op().unwrap();
@@ -451,4 +451,174 @@ fn a_schematic_needs_a_ground_and_good_values() {
     let g = s.parts.iter().find(|p| p.label.is_empty()).unwrap().id;
     s.remove(g);
     assert!(s.run().unwrap_err().contains("tierra"));
+}
+
+// ---------------------------------------------------------------- more parts, libraries, files
+
+use jerasim_engine::analog::{measure, spectrum};
+use jerasim_engine::schematic::{PartKind, Schematic};
+
+fn op_line(text: &str, name: &str) -> f64 {
+    let Output::Op { lines, .. } = spice::run(text).unwrap() else { panic!() };
+    volts(&lines.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("{name} in {lines:?}")).1)
+}
+
+#[test]
+fn zener_controlled_sources_and_triangle() {
+    // 12 V, 1k and a 5.1 V Zener backwards: it holds about 5.1 V.
+    let vz = op_line("V1 a 0 12\nR1 a k 1k\nD1 0 k 1N4733\n.op", "V(k)");
+    assert!(close(vz, 5.1, 0.25), "{vz}");
+    // A voltage-controlled voltage source of gain 4 on a 2:1 divider of 6 V → 4·3 = 12 V.
+    assert!(close(op_line("V1 a 0 6\nR1 a b 1k\nR2 b 0 1k\nE1 o 0 b 0 4\nR3 o 0 1k\n.op", "V(o)"), 12.0, 1e-6));
+    // A transconductance of 2 mS driven by 3 V pushes 6 mA out of node o into 1k → −6 V.
+    assert!(close(op_line("V1 a 0 3\nG1 o 0 a 0 2m\nR3 o 0 1k\n.op", "V(o)"), -6.0, 1e-6));
+    let tri = Wave::Triangle { offset: 1.0, amp: 2.0, freq: 1.0 };
+    for (t, v) in [(0.0, 1.0), (0.25, 3.0), (0.5, 1.0), (0.75, -1.0), (1.125, 2.0)] {
+        assert!(close(tri.at(t), v, 1e-9), "{t}");
+    }
+}
+
+#[test]
+fn transformer_steps_the_voltage_down_by_its_turns_ratio() {
+    // L1 = 100 mH, L2 = 1 mH → turns ratio 10:1 → −20 dB on the secondary, well above the corner.
+    let text = "V1 p 0 SIN(0 10 1k) AC 1\nR1 p a 1\nL1 a 0 100m\nL2 s 0 1m\nK1 L1 L2 0.999\nRL s 0 100\n.ac dec 20 1k 10k";
+    let out = spice::run(text).unwrap();
+    let (_, db) = trace(&out, "V(s)");
+    assert!(close(db[db.len() / 2], -20.0, 0.5), "{}", db[db.len() / 2]);
+    // And in time: 10 V of peak in, about 1 V of peak out.
+    let out = spice::run(&text.replace(".ac dec 20 1k 10k", ".tran 5m")).unwrap();
+    let (t, v) = trace(&out, "V(s)");
+    let m = measure(&t[400..], &v[400..]).unwrap();
+    assert!(close(m.max, 1.0, 0.06) && close(m.freq.unwrap(), 1000.0, 20.0), "{m:?}");
+}
+
+#[test]
+fn subcircuits_and_the_library() {
+    // A divider as a subcircuit, used twice in a row with a buffer between.
+    let text = ".subckt mitad ent sal\nR1 ent sal 1k\nR2 sal 0 1k\n.ends\nV1 a 0 8\nX1 a b mitad\nE1 c 0 b 0 1\nX2 c d MITAD\n.op";
+    assert!(close(op_line(text, "V(b)"), 4.0, 1e-6) && close(op_line(text, "V(d)"), 2.0, 1e-6));
+    assert!(spice::run("V1 a 0 1\nX1 a b nada\n.op").unwrap_err().contains("nada"));
+    // A library transistor with no .model line: the 2N2222 has beta 200.
+    let p = spice::parse("Q1 c b 0 2N2222\nV1 c 0 5\nI1 0 b 10u").unwrap();
+    assert!(matches!(p.net.elems[0].1, Elem::Bjt { bf, pnp: false, .. } if bf == 200.0));
+    assert!(matches!(spice::parse("Q1 c b 0 PNP\nR1 c 0 1k").unwrap().net.elems[0].1, Elem::Bjt { pnp: true, .. }));
+    // A library amplifier wired for a gain of +10: flat at low frequency (20 dB), and 3 dB down
+    // near GBW/10 = 300 kHz for the TL081.
+    let amp = "V1 e 0 SIN(0 0.1 1k) AC 1\nX1 e m s TL081\nR1 m 0 1k\nR2 s m 9k\n.ac dec 40 100 10Meg";
+    let out = spice::run(amp).unwrap();
+    let (f, db) = trace(&out, "V(s)");
+    assert!(close(db[0], 20.0, 0.05), "{}", db[0]);
+    let corner = f[db.iter().position(|d| *d < 17.0).unwrap()];
+    assert!(corner > 2.4e5 && corner < 3.7e5, "{corner}");
+}
+
+#[test]
+fn a_schematic_file_from_a_spice_editor_becomes_a_list() {
+    // A source, a resistor lying down (R90) and a capacitor, with labels and a directive.
+    let asc = "Version 4\nSHEET 1 880 680\nWIRE 160 96 80 96\nWIRE 336 96 240 96\nWIRE 80 128 80 96\nWIRE 336 144 336 96\nWIRE 80 256 80 208\nWIRE 336 256 336 208\nWIRE 336 256 80 256\nFLAG 80 256 0\nFLAG 336 96 sal\nFLAG 80 96 ent\nSYMBOL voltage 80 112 R0\nSYMATTR InstName V1\nSYMATTR Value PULSE(0 5 0 1u 1u 5m 10m)\nSYMBOL res 256 80 R90\nSYMATTR InstName R1\nSYMATTR Value 1k\nSYMBOL cap 320 144 R0\nSYMATTR InstName C1\nSYMATTR Value 1µ\nTEXT 80 300 Left 2 !.tran 20m\n";
+    let list = jerasim_engine::asc::to_netlist(asc).unwrap();
+    assert!(list.contains("R1 sal ent 1k") || list.contains("R1 ent sal 1k"), "{list}");
+    assert!(list.contains("C1 sal 0 1µ") && list.contains("V1 ent 0 PULSE") && list.contains(".tran 20m"), "{list}");
+    let out = spice::run(&list).unwrap();
+    let (t, v) = trace(&out, "V(sal)");
+    assert!(close(v[t.iter().position(|x| *x >= 1e-3).unwrap()], 3.16, 0.03));
+    // The same file as some editors save it: two bytes per character.
+    let wide: Vec<u8> = [0xFF, 0xFE].into_iter().chain(asc.encode_utf16().flat_map(|u| u.to_le_bytes())).collect();
+    assert_eq!(jerasim_engine::decode_text(&wide), asc);
+    assert!(jerasim_engine::asc::to_netlist("SYMBOL Opamps\\\\UniversalOpamp2 0 0 R0").unwrap_err().contains("UniversalOpamp2"));
+}
+
+#[test]
+fn harmonics_and_measurements() {
+    // A square wave of ±1: its fundamental is 4/π, no even harmonics, the third is a third of it.
+    let n = 1000;
+    let y: Vec<f64> = (0..=n).map(|i| if (i * 4 / n) % 2 == 0 { 1.0 } else { -1.0 }).collect();
+    let (f, a) = spectrum(&y, 2e-3, 10);
+    assert!(close(f[2], 1000.0, 1e-9));
+    assert!(close(a[2], 4.0 / std::f64::consts::PI, 0.01) && a[4] < 0.01 && close(a[6], 4.0 / (3.0 * std::f64::consts::PI), 0.01), "{a:?}");
+    // A sine of 2 V on 1 V at 50 Hz.
+    let t: Vec<f64> = (0..=2000).map(|i| i as f64 * 5e-5).collect();
+    let y: Vec<f64> = t.iter().map(|t| 1.0 + 2.0 * (2.0 * std::f64::consts::PI * 50.0 * t).sin()).collect();
+    let m = measure(&t, &y).unwrap();
+    assert!(close(m.max, 3.0, 1e-3) && close(m.min, -1.0, 1e-3) && close(m.mean, 1.0, 1e-3) && close(m.rms, 3.0_f64.sqrt(), 1e-3));
+    assert!(close(m.freq.unwrap(), 50.0, 0.05));
+    assert!(measure(&t, &vec![2.0; t.len()]).unwrap().freq.is_none());
+}
+
+#[test]
+fn the_time_step_shrinks_where_the_signal_is_fast() {
+    // A 50 µs time constant seen with 20 µs between points: still right to a part in a thousand.
+    let out = spice::run("V1 a 0 PULSE(0 1 0 1n 1n 1 2)\nR1 a b 50\nC1 b 0 1u\n.tran 20m").unwrap();
+    let (t, v) = trace(&out, "V(b)");
+    for k in [1, 2, 5, 10] {
+        assert!(close(v[k], 1.0 - (-t[k] / 50e-6_f64).exp(), 2e-3), "{k}: {}", v[k]);
+    }
+}
+
+#[test]
+fn new_parts_in_the_schematic() {
+    use PartKind as K;
+    // 10 V on a potentiometer at 30 %, a differential probe across its upper part, a switch to a load.
+    let mut s = Schematic::default();
+    let v = s.add(K::Vdc, [0.0, 0.0]);
+    let pot = s.add(K::Pot, [100.0, 0.0]);
+    let g = s.add(K::Ground, [0.0, 200.0]);
+    let sw = s.add(K::Switch, [200.0, 100.0]);
+    let r = s.add(K::Resistor, [300.0, 100.0]);
+    let probe = s.add(K::ProbeDiff, [200.0, 0.0]);
+    let single = s.add(K::Probe, [300.0, 0.0]);
+    s.part_mut(v).unwrap().params[0] = "10".into();
+    s.part_mut(pot).unwrap().params = vec!["10k".into(), "30".into()];
+    s.part_mut(r).unwrap().params[0] = "7k".into();
+    for (a, b) in [
+        ((v, 0), (pot, 0)),
+        ((pot, 1), (g, 0)),
+        ((v, 1), (g, 0)),
+        ((pot, 2), (sw, 0)),
+        ((sw, 1), (r, 0)),
+        ((r, 1), (g, 0)),
+        ((probe, 0), (pot, 0)),
+        ((probe, 1), (pot, 2)),
+        ((single, 0), (pot, 2)),
+    ] {
+        s.connect(a, b);
+    }
+    let read = |s: &Schematic, name: &str| {
+        let Output::Op { lines, .. } = s.run().unwrap() else { panic!() };
+        volts(&lines.iter().find(|l| l.0 == name).unwrap().1)
+    };
+    // Switch closed: the lower 7k has 7k across it → 3.5k; the cursor is at 10·3.5/(3+3.5) V.
+    let cursor = 10.0 * 3.5 / 6.5;
+    assert!(close(read(&s, "V(S2)"), cursor, 1e-3) && close(read(&s, "V(S1)"), 10.0 - cursor, 1e-3));
+    // Open: the plain divider, 7 V at the cursor.
+    s.part_mut(sw).unwrap().params[0] = "0".into();
+    assert!(close(read(&s, "V(S2)"), 7.0, 1e-3) && close(read(&s, "V(S1)"), 3.0, 1e-3));
+    // Projects saved before these parts had fewer values per part: they still run.
+    let mut old = analog("Rectificador");
+    for p in &mut old.parts {
+        p.params.truncate(2);
+    }
+    assert!(old.run().is_ok());
+}
+
+#[test]
+fn the_newer_examples_give_what_they_should() {
+    // Zener regulator swept from 0 to 15 V: follows the divider at first, then holds near 5.1 V.
+    let out = analog("Zener").run().unwrap();
+    let (x, v) = trace(&out, "V(sal)");
+    let at = |volts: f64| v[x.iter().position(|x| *x >= volts).unwrap()];
+    assert!(
+        close(at(3.0), 3.0 * 1000.0 / 1470.0, 0.02) && close(at(12.0), 5.1, 0.2) && close(at(15.0) - at(12.0), 0.0, 0.08),
+        "{} {}",
+        at(3.0),
+        at(15.0)
+    );
+    // Transformer 10:1 from 100 V of peak: about 10 V on the secondary, 9 V and a bit after the diode.
+    let out = analog("Transformador").run().unwrap();
+    let (t, sec) = trace(&out, "V(sec)");
+    let (_, sal) = trace(&out, "V(sal)");
+    let k = t.iter().position(|t| *t >= 0.04).unwrap();
+    let peak = sec[k..].iter().cloned().fold(f64::MIN, f64::max);
+    assert!(peak > 9.0 && peak < 10.3, "{peak}");
+    assert!(sal[k..].iter().all(|v| *v > 7.5 && *v < 9.8), "{:?}", &sal[k..k + 3]);
 }

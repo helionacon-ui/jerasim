@@ -13,18 +13,23 @@ abren los mismos archivos.
 - **Máquina de estados**: Moore y Mealy. Diagrama, tabla, simulación de una secuencia, conversión
   entre ambas, reducción de estados y diseño completo hasta el circuito.
 - **Karnaugh**: de 2 a 6 variables, con indiferencias y los grupos explicados uno a uno.
-- **Analógico**: esquemas con R, C, L, fuentes (continua, senoidal, pulsos, corriente), diodos,
-  transistores bipolares y MOSFET, y operacionales. Punto de trabajo, transitorio, respuesta en
-  frecuencia (Bode) y barrido en continua. También como lista de conexiones escrita
-  (`R1 ent sal 1k`, `.tran 20m`).
+- **Analógico**: esquemas con R, C, L, potenciómetro, interruptor, transformador, fuentes
+  (continua, senoidal, pulsos, triangular, corriente, controladas), diodos y Zener, bipolares,
+  MOSFET y operacionales, con una biblioteca de modelos (1N4148, 2N2222, BC547, TL081…). Punto
+  de trabajo, transitorio con paso variable, Bode y barrido. Gráficas con cursor conjunto,
+  cursores A/B, medidas y espectro. Sondas de tensión, diferencial y amperímetro.
+- **Listas de conexiones** al estilo SPICE (`.model`, `.subckt`, `K`, `E`, `G`, `X`), y apertura
+  de esquemas `.asc` (convertidos a lista), listas `.cir` y modelos `.lib`.
+- **Deshacer/rehacer** en toda la app y duplicar piezas.
 - **Archivos** `.jsim` en la carpeta propia de la app (sin permisos), copia a Descargas/JeraSim,
   «Abrir con JeraSim» y cable USB.
 
 ## Qué no hace
 
-No abre archivos `.asc` ni de Multisim, no trae bibliotecas de componentes comerciales ni lee
-`.lib`/`.subckt`, y los modelos son los sencillos de clase. El motor es propio (análisis nodal
-modificado con Newton), no un SPICE completo. El manual lo detalla en su último capítulo.
+Los `.asc` no se redibujan (pasan a lista) y solo con símbolos básicos; no abre archivos de
+Multisim; los modelos son los sencillos de clase, así que de un `.model` de fabricante solo se
+usan los parámetros que esos modelos tienen. No mezcla digital y analógico en un circuito, ni
+tiene buses o subcircuitos digitales. El manual lo detalla en su último capítulo.
 
 ## Manual
 

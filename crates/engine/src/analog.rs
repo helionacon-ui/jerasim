@@ -7,6 +7,7 @@ pub enum Wave {
     Dc(f64),
     Sine { offset: f64, amp: f64, freq: f64 },
     Pulse { v1: f64, v2: f64, delay: f64, rise: f64, fall: f64, width: f64, period: f64 },
+    Triangle { offset: f64, amp: f64, freq: f64 },
 }
 
 impl Wave {
@@ -14,6 +15,11 @@ impl Wave {
         match *self {
             Wave::Dc(v) => v,
             Wave::Sine { offset, amp, freq } => offset + amp * (2.0 * std::f64::consts::PI * freq * t).sin(),
+            Wave::Triangle { offset, amp, freq } => {
+                // Starts at the offset going up, like the sine.
+                let u = (t * freq + 0.25).rem_euclid(1.0);
+                offset + amp * (1.0 - 4.0 * (u - 0.5).abs())
+            }
             Wave::Pulse { v1, v2, delay, rise, fall, width, period } => {
                 if t < delay {
                     return v1;
@@ -67,11 +73,13 @@ pub enum Elem {
         n: usize,
         wave: Wave,
     },
+    /// A diode; `bv` is its reverse breakdown voltage (a Zener), 0 for none.
     D {
         a: usize,
         k: usize,
         is: f64,
         n: f64,
+        bv: f64,
     },
     Bjt {
         c: usize,
@@ -97,6 +105,32 @@ pub enum Elem {
         out: usize,
         gain: f64,
         vsat: f64,
+    },
+    /// A voltage source worth `gain` times the voltage between `cp` and `cn`.
+    E {
+        p: usize,
+        n: usize,
+        cp: usize,
+        cn: usize,
+        gain: f64,
+    },
+    /// A current source, from `p` through it to `n`, worth `gm` times that voltage.
+    G {
+        p: usize,
+        n: usize,
+        cp: usize,
+        cn: usize,
+        gm: f64,
+    },
+    /// Two coupled coils (a transformer): `l1` between p1 and n1, `l2` between p2 and n2.
+    Xfmr {
+        p1: usize,
+        n1: usize,
+        p2: usize,
+        n2: usize,
+        l1: f64,
+        l2: f64,
+        k: f64,
     },
 }
 
@@ -139,6 +173,8 @@ impl C64 {
 /// Thermal voltage at 27 °C.
 const VT: f64 = 0.025852;
 const GMIN: f64 = 1e-12;
+/// The resistance of a coil's wire: small, but it keeps a coil across a source solvable.
+const RS: f64 = 1e-3;
 
 /// A junction: its current and conductance. Above the voltage that gives 10 A the curve goes on
 /// straight, so Newton's steps never overflow.
@@ -151,6 +187,20 @@ fn junction(v: f64, is: f64, nvt: f64) -> (f64, f64) {
     } else {
         let e = (v / nvt).exp();
         (is * (e - 1.0), is * e / nvt + GMIN)
+    }
+}
+
+/// A diode with its breakdown, if it has one.
+fn diode(v: f64, is: f64, nvt: f64, bv: f64) -> (f64, f64) {
+    let (i, g) = junction(v, is, nvt);
+    if bv > 0.0 {
+        // Past the breakdown voltage the current grows from 1 mA, e-fold every thermal voltage.
+        let (ir, gr) = junction(-(v + bv), 1e-3, nvt);
+        // `junction` gives exp − 1; here the plain exponential is wanted, so that nothing flows
+        // short of the breakdown.
+        (i - (ir + 1e-3), g + gr)
+    } else {
+        (i, g)
     }
 }
 
@@ -305,9 +355,14 @@ impl Netlist {
             .elems
             .iter()
             .map(|(_, e)| {
-                matches!(e, Elem::V { .. } | Elem::L { .. } | Elem::OpAmp { .. }).then(|| {
-                    next += 1;
-                    next - 1
+                let count = match e {
+                    Elem::V { .. } | Elem::L { .. } | Elem::OpAmp { .. } | Elem::E { .. } => 1,
+                    Elem::Xfmr { .. } => 2,
+                    _ => 0,
+                };
+                (count > 0).then(|| {
+                    next += count;
+                    next - count
                 })
             })
             .collect();
@@ -329,7 +384,7 @@ impl Netlist {
         let (branches, _) = self.layout();
         match &self.elems.get(elem)?.1 {
             Elem::R { a, b, r } => Some((self.volt(sol, *a) - self.volt(sol, *b)) / r),
-            Elem::D { a, k, is, n } => Some(junction(self.volt(sol, *a) - self.volt(sol, *k), *is, n * VT).0),
+            Elem::D { a, k, is, n, bv } => Some(diode(self.volt(sol, *a) - self.volt(sol, *k), *is, n * VT, *bv).0),
             Elem::L { .. } => sol.get(branches[elem]?).copied(),
             Elem::V { .. } => sol.get(branches[elem]?).map(|i| -i),
             Elem::I { wave, .. } => Some(wave.at(0.0)),
@@ -368,6 +423,7 @@ impl Netlist {
                     s.add(ix(b), br, -1.0);
                     s.add(br, ix(a), 1.0);
                     s.add(br, ix(b), -1.0);
+                    s.add(br, br, -RS);
                     if let Mode::Tran { h, trap, .. } = mode {
                         let ip = mem.zip(br).map_or(0.0, |(m, i)| m.x[i]);
                         let z = if trap { 2.0 * l / h } else { l / h };
@@ -387,9 +443,44 @@ impl Netlist {
                     s.rhs(ix(p), -i);
                     s.rhs(ix(n), i);
                 }
-                Elem::D { a, k, is, n } => {
-                    let (i, g) = junction(at(a) - at(k), is, n * VT);
+                Elem::D { a, k, is, n, bv } => {
+                    let (i, g) = diode(at(a) - at(k), is, n * VT, bv);
                     s.controlled(ix(a), ix(k), i, &[(ix(a), ix(k), g)], x);
+                }
+                Elem::E { p, n, cp, cn, gain } => {
+                    s.add(ix(p), br, 1.0);
+                    s.add(ix(n), br, -1.0);
+                    s.add(br, ix(p), 1.0);
+                    s.add(br, ix(n), -1.0);
+                    s.add(br, ix(cp), -gain);
+                    s.add(br, ix(cn), gain);
+                }
+                Elem::G { p, n, cp, cn, gm } => {
+                    s.add(ix(p), ix(cp), gm);
+                    s.add(ix(p), ix(cn), -gm);
+                    s.add(ix(n), ix(cp), -gm);
+                    s.add(ix(n), ix(cn), gm);
+                }
+                Elem::Xfmr { p1, n1, p2, n2, l1, l2, k } => {
+                    let (b1, b2) = (br, br.map(|b| b + 1));
+                    let m = k.clamp(-0.9999, 0.9999) * (l1 * l2).sqrt();
+                    for (b, p, n) in [(b1, p1, n1), (b2, p2, n2)] {
+                        s.add(ix(p), b, 1.0);
+                        s.add(ix(n), b, -1.0);
+                        s.add(b, ix(p), 1.0);
+                        s.add(b, ix(n), -1.0);
+                        s.add(b, b, -RS);
+                    }
+                    if let Mode::Tran { h, trap, .. } = mode {
+                        let f = if trap { 2.0 / h } else { 1.0 / h };
+                        let old = |b: Option<usize>| mem.zip(b).map_or(0.0, |(m, i)| m.x[i]);
+                        let (i1, i2) = (old(b1), old(b2));
+                        for (b, own, other, p, n, mine, theirs) in [(b1, l1, b2, p1, n1, i1, i2), (b2, l2, b1, p2, n2, i2, i1)] {
+                            s.add(b, b, -f * own);
+                            s.add(b, other, -f * m);
+                            s.rhs(b, -f * (own * mine + m * theirs) - if trap { before(p) - before(n) } else { 0.0 });
+                        }
+                    }
                 }
                 Elem::Bjt { c, b, e, pnp, is, bf, br: beta_r } => {
                     let sg = if pnp { -1.0 } else { 1.0 };
@@ -442,7 +533,12 @@ impl Netlist {
         let mut v = Vec::new();
         for (_, e) in &self.elems {
             match *e {
-                Elem::D { a, k, .. } => v.push(at(a) - at(k)),
+                Elem::D { a, k, bv, .. } => {
+                    v.push(at(a) - at(k));
+                    if bv > 0.0 {
+                        v.push(-(at(a) - at(k)) - bv + 0.45);
+                    }
+                }
                 Elem::Bjt { c, b, e, pnp, .. } => {
                     let sg = if pnp { -1.0 } else { 1.0 };
                     v.push(sg * (at(b) - at(e)));
@@ -531,6 +627,27 @@ impl Netlist {
         }
     }
 
+    /// One output interval, in as many smaller steps as it takes: the step is tried whole and
+    /// in two halves, and where the two disagree each half is done the same way.
+    fn advance(&self, mem: &mut Memory, t: f64, h: f64, depth: u32) -> Result<(), String> {
+        if self.elems.iter().all(|(_, e)| !matches!(e, Elem::C { .. } | Elem::L { .. } | Elem::Xfmr { .. })) {
+            return self.step(mem, t, h, true, 0);
+        }
+        let mut whole = mem.clone();
+        self.step(&mut whole, t, h, true, 0)?;
+        let mut halves = mem.clone();
+        self.step(&mut halves, t - h / 2.0, h / 2.0, true, 0)?;
+        self.step(&mut halves, t, h / 2.0, true, 0)?;
+        let scale = halves.x.iter().fold(1.0_f64, |m, v| m.max(v.abs()));
+        let error = whole.x.iter().zip(&halves.x).fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+        if error <= 1e-3 * scale || depth >= 5 {
+            *mem = halves;
+            return Ok(());
+        }
+        self.advance(mem, t - h / 2.0, h / 2.0, depth + 1)?;
+        self.advance(mem, t, h / 2.0, depth + 1)
+    }
+
     /// From the operating point to `stop` seconds, in `points` equal steps.
     pub fn tran(&self, stop: f64, points: usize) -> Result<Sweep, String> {
         if stop.is_nan() || stop <= 0.0 || points == 0 {
@@ -542,8 +659,13 @@ impl Netlist {
         let mut out = Sweep { x: vec![0.0], sol: vec![x0] };
         for k in 1..=points {
             let t = k as f64 * h;
-            // The first step with Euler's rule: the capacitor currents are not known yet.
-            self.step(&mut mem, t, h, k > 1, 0)?;
+            if k == 1 {
+                // A short first step with Euler's rule: the capacitor currents are not known yet.
+                self.step(&mut mem, h / 64.0, h / 64.0, false, 0)?;
+                self.advance(&mut mem, t, h - h / 64.0, 0)?;
+            } else {
+                self.advance(&mut mem, t, h, 0)?;
+            }
             out.x.push(t);
             out.sol.push(mem.x.clone());
         }
@@ -601,6 +723,14 @@ impl Netlist {
                         add(ix(q), ix(p), ny);
                     }
                     Elem::L { l, .. } => add(branches[i], branches[i], C64::new(0.0, -w * l)),
+                    Elem::Xfmr { l1, l2, k, .. } => {
+                        let (b1, b2) = (branches[i], branches[i].map(|b| b + 1));
+                        let m = k.clamp(-0.9999, 0.9999) * (l1 * l2).sqrt();
+                        add(b1, b1, C64::new(0.0, -w * l1));
+                        add(b2, b2, C64::new(0.0, -w * l2));
+                        add(b1, b2, C64::new(0.0, -w * m));
+                        add(b2, b1, C64::new(0.0, -w * m));
+                    }
                     Elem::V { ac, .. } => {
                         if let Some(r) = branches[i] {
                             b[r] = C64::new(ac, 0.0);
@@ -669,4 +799,70 @@ pub fn format_value(v: f64, unit: &str) -> String {
     let s = format!("{x:.digits$}");
     let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
     format!("{s} {prefix}{unit}")
+}
+
+/// The harmonic content of a signal sampled evenly over `span` seconds: frequencies (multiples
+/// of 1/span, from 0) and the amplitude at each.
+pub fn spectrum(y: &[f64], span: f64, count: usize) -> (Vec<f64>, Vec<f64>) {
+    // The last sample closes the window: it is the first of the next one.
+    let n = y.len().saturating_sub(1);
+    if n < 2 || span <= 0.0 {
+        return (Vec::new(), Vec::new());
+    }
+    let count = count.min(n / 2);
+    let mut f = Vec::with_capacity(count + 1);
+    let mut a = Vec::with_capacity(count + 1);
+    for k in 0..=count {
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, v) in y[..n].iter().enumerate() {
+            let w = 2.0 * std::f64::consts::PI * (k * i) as f64 / n as f64;
+            re += v * w.cos();
+            im -= v * w.sin();
+        }
+        f.push(k as f64 / span);
+        a.push(re.hypot(im) / n as f64 * if k == 0 { 1.0 } else { 2.0 });
+    }
+    (f, a)
+}
+
+/// What a signal measures over a stretch of time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Measure {
+    pub min: f64,
+    pub max: f64,
+    pub mean: f64,
+    pub rms: f64,
+    /// From its upward crossings of the mean; None when it does not repeat.
+    pub freq: Option<f64>,
+}
+
+pub fn measure(t: &[f64], y: &[f64]) -> Option<Measure> {
+    if t.len() < 2 || t.len() != y.len() {
+        return None;
+    }
+    let (mut area, mut square) = (0.0, 0.0);
+    for (tw, yw) in t.windows(2).zip(y.windows(2)) {
+        let dt = tw[1] - tw[0];
+        area += dt * (yw[1] + yw[0]) / 2.0;
+        square += dt * (yw[1] * yw[1] + yw[0] * yw[0]) / 2.0;
+    }
+    let span = t[t.len() - 1] - t[0];
+    let (min, max) = y.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    let mean = area / span;
+    // Crossings count only when the signal moves enough to tell them from noise.
+    let mut crossings = Vec::new();
+    if max - min > 1e-9 * (1.0 + max.abs()) {
+        let band = (max - min) * 0.05;
+        let mut armed = y[0] < mean - band;
+        for (tw, yw) in t.windows(2).zip(y.windows(2)) {
+            if armed && yw[1] >= mean && yw[0] < mean {
+                crossings.push(tw[0] + (tw[1] - tw[0]) * (mean - yw[0]) / (yw[1] - yw[0]));
+                armed = false;
+            } else if yw[1] < mean - band {
+                armed = true;
+            }
+        }
+    }
+    let freq = (crossings.len() >= 2).then(|| (crossings.len() - 1) as f64 / (crossings[crossings.len() - 1] - crossings[0]));
+    Some(Measure { min, max, mean, rms: (square / span).sqrt(), freq })
 }

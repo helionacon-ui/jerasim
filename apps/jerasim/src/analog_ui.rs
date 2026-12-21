@@ -27,12 +27,23 @@ pub struct AnalogUi {
     routed: Option<(u64, Routed)>,
     output: Option<Result<Output, String>>,
     picker_open: bool,
+    plot_view: PlotView,
     pub fit: bool,
 }
 
 impl Default for AnalogUi {
     fn default() -> Self {
-        AnalogUi { sub: Sub::Sheet, view: View::default(), sel: None, wire_from: None, routed: None, output: None, picker_open: false, fit: true }
+        AnalogUi {
+            sub: Sub::Sheet,
+            view: View::default(),
+            sel: None,
+            wire_from: None,
+            routed: None,
+            output: None,
+            picker_open: false,
+            plot_view: PlotView::default(),
+            fit: true,
+        }
     }
 }
 
@@ -109,6 +120,12 @@ impl AnalogUi {
             }
             _ => self.output = Some(project.analog.run()),
         }
+    }
+
+    /// Shows the list of connections (a file was just opened into it).
+    pub fn open_list(&mut self) {
+        self.sub = Sub::List;
+        self.output = None;
     }
 
     fn add(&mut self, s: &mut Schematic, kind: PartKind, rect: Rect) {
@@ -217,7 +234,7 @@ impl AnalogUi {
                         Some(Err(e)) => {
                             ui.colored_label(pal.error, format!("No se puede simular: {e}."));
                         }
-                        Some(Ok(out)) => results(ui, pal, out),
+                        Some(Ok(out)) => results(ui, pal, out, &mut self.plot_view),
                         None => {}
                     }
                     if close {
@@ -257,6 +274,7 @@ impl AnalogUi {
                 };
                 let mut delete = false;
                 let mut unwire = false;
+                let mut duplicate = false;
                 if let Some(p) = s.part_mut(id) {
                     ui.label(RichText::new(p.kind.title()).strong());
                     if p.kind != PartKind::Ground {
@@ -268,14 +286,50 @@ impl AnalogUi {
                         ui.label(format!("{name}:"));
                         ui.add(egui::TextEdit::singleline(&mut p.params[i]).desired_width(58.0));
                     }
+                    if let Some(kind) = p.kind.model_kind() {
+                        let title = if p.model.is_empty() { "Modelo".to_string() } else { format!("Modelo: {}", p.model) };
+                        ui.menu_button(title, |ui| {
+                            for m in jerasim_engine::library::MODELS.iter().filter(|m| m.kind == kind) {
+                                if ui.button(format!("{} · {}", m.name, m.about)).clicked() {
+                                    let keys: &[&str] = match kind {
+                                        "d" => &["is", "n", "bv"],
+                                        "npn" | "pnp" => &["bf", "is", "br"],
+                                        "opamp" => &["gain", "vsat", "gbw"],
+                                        _ => &["kp", "vto", "lambda"],
+                                    };
+                                    for (i, key) in keys.iter().enumerate() {
+                                        if i < p.params.len() {
+                                            let v = m.get(key, 0.0);
+                                            p.params[i] =
+                                                if v != 0.0 && (v.abs() < 1e-3 || v.abs() >= 1e6) { format!("{v:e}") } else { format!("{v}") };
+                                        }
+                                    }
+                                    p.model = m.name.to_string();
+                                    ui.close();
+                                }
+                            }
+                            ui.label(RichText::new("Valores aproximados de hoja de datos.").color(pal.dim).small());
+                        });
+                    }
+                    if p.kind == PartKind::Switch && ui.button("Abrir / cerrar").clicked() {
+                        p.params[0] = if p.params[0].trim() == "0" { "1".into() } else { "0".into() };
+                    }
                     if ui.button("Girar").clicked() {
                         p.rot = (p.rot + 1) % 4;
                     }
+                    duplicate = ui.button("Duplicar").clicked();
                     unwire = ui.button("Quitar cables").clicked();
                     delete = ui.button("Borrar").clicked();
                 }
                 if unwire {
                     s.wires.retain(|w| w.a.0 != id && w.b.0 != id);
+                }
+                if duplicate && let Some(old) = s.part(id).cloned() {
+                    let new = s.add(old.kind, [old.pos[0] + 30.0, old.pos[1] + 30.0]);
+                    if let Some(p) = s.part_mut(new) {
+                        (p.rot, p.params, p.model) = (old.rot, old.params, old.model);
+                    }
+                    self.sel = Some(new);
                 }
                 if delete {
                     s.remove(id);
@@ -375,9 +429,13 @@ impl AnalogUi {
             let resp = ui.interact(body, ui.scope_id().with(("an_part", p.id)), Sense::click_and_drag());
             let selected = self.sel == Some(p.id);
             draw_part(&painter, pal, p, &to, z, selected);
-            if p.kind == PartKind::Probe
-                && let Some((_, v)) = volts.iter().find(|v| v.0 == (p.id, 0))
-            {
+            let pin_volt = |pin: u8| volts.iter().find(|v| v.0 == (p.id, pin)).map(|v| v.1);
+            let reading = match p.kind {
+                PartKind::Probe => pin_volt(0),
+                PartKind::ProbeDiff => pin_volt(0).zip(pin_volt(1)).map(|(a, b)| a - b),
+                _ => None,
+            };
+            if let Some(v) = &reading {
                 painter.text(
                     body.center_bottom() + Vec2::new(0.0, 3.0),
                     Align2::CENTER_TOP,
@@ -475,8 +533,20 @@ impl AnalogUi {
     }
 }
 
+/// What the user has asked to see of a plot.
+#[derive(Default)]
+pub struct PlotView {
+    /// Two marks on the horizontal axis, set by touching the plot.
+    cursors: [Option<f64>; 2],
+    next: usize,
+    /// The place being read on every plot at once: it follows the finger and stays.
+    track: Option<f64>,
+    measures: bool,
+    spectrum: bool,
+}
+
 /// The operating point as a list; any other analysis as plots, one for each unit.
-fn results(ui: &mut egui::Ui, pal: &Palette, out: &Output) {
+fn results(ui: &mut egui::Ui, pal: &Palette, out: &Output, pv: &mut PlotView) {
     match out {
         Output::Op { lines, .. } => {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -490,6 +560,55 @@ fn results(ui: &mut egui::Ui, pal: &Palette, out: &Output) {
             });
         }
         Output::Plot { x, x_name, x_unit, log_x, traces, phase, .. } => {
+            let in_time = *x_unit == "s";
+            ui.horizontal_wrapped(|ui| {
+                ui.toggle_value(&mut pv.measures, "Medidas");
+                if in_time {
+                    ui.toggle_value(&mut pv.spectrum, "Espectro");
+                }
+                if pv.cursors.iter().any(Option::is_some) && ui.button("Quitar cursores").clicked() {
+                    pv.cursors = [None, None];
+                    pv.track = None;
+                }
+                match pv.cursors {
+                    [Some(a), Some(b)] => {
+                        let mut text =
+                            format!("A: {}   B: {}   B − A: {}", format_value(a, x_unit), format_value(b, x_unit), format_value(b - a, x_unit));
+                        if in_time && (b - a).abs() > 0.0 {
+                            text.push_str(&format!("   1/(B − A): {}", format_value(1.0 / (b - a).abs(), "Hz")));
+                        }
+                        ui.label(RichText::new(text).monospace());
+                    }
+                    [Some(a), None] => {
+                        ui.label(RichText::new(format!("A: {}   (toca otra vez para B)", format_value(a, x_unit))).monospace());
+                    }
+                    _ => {
+                        ui.label(
+                            RichText::new("Arrastra el dedo por una gráfica para leer todas a la vez; toca para fijar los cursores A y B.")
+                                .color(pal.dim)
+                                .small(),
+                        );
+                    }
+                }
+            });
+            // The spectrum is another plot of the same signals: amplitude at each harmonic.
+            let spectra: Option<(Vec<f64>, Vec<Trace>)> = (pv.spectrum && in_time && x.len() > 2).then(|| {
+                let span = x[x.len() - 1] - x[0];
+                let mut f = Vec::new();
+                let list = traces
+                    .iter()
+                    .map(|t| {
+                        let (freqs, amps) = jerasim_engine::analog::spectrum(&t.y, span, 60);
+                        f = freqs;
+                        Trace { name: t.name.clone(), unit: t.unit, y: amps }
+                    })
+                    .collect();
+                (f, list)
+            });
+            let (x, traces, x_name, x_unit): (&[f64], &[Trace], &str, &str) = match &spectra {
+                Some((f, list)) => (f, list, "f", "Hz"),
+                None => (x, traces, x_name, x_unit),
+            };
             // Voltages, currents, and the phase: each in its own plot.
             let mut groups: Vec<(&str, Vec<(usize, &Trace)>)> = Vec::new();
             for (i, t) in traces.iter().enumerate() {
@@ -498,17 +617,69 @@ fn results(ui: &mut egui::Ui, pal: &Palette, out: &Output) {
                     None => groups.push((t.unit, vec![(i, t)])),
                 }
             }
-            if !phase.is_empty() {
+            if !phase.is_empty() && spectra.is_none() {
                 groups.push(("°", phase.iter().enumerate().collect()));
             }
-            let each = ((ui.available_height() - 4.0) / groups.len().max(1) as f32).max(90.0);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                if pv.measures && spectra.is_none() {
+                    measures(ui, x, traces, in_time, pv.cursors);
+                }
+                let each = ((ui.available_height() - 4.0) / groups.len().max(1) as f32).max(110.0);
+                let cursors = if spectra.is_none() { pv.cursors } else { [None, None] };
                 for (unit, list) in &groups {
-                    plot(ui, pal, x, x_name, x_unit, *log_x, unit, list, each - 4.0);
+                    if let Some(at) = plot(ui, pal, x, x_name, x_unit, *log_x && spectra.is_none(), unit, list, each - 4.0, cursors, &mut pv.track)
+                        && spectra.is_none()
+                    {
+                        pv.cursors[pv.next % 2] = Some(at);
+                        pv.next += 1;
+                    }
                 }
             });
         }
     }
+}
+
+/// The table of what each signal measures: over the whole plot and at the cursors.
+fn measures(ui: &mut egui::Ui, x: &[f64], traces: &[Trace], in_time: bool, cursors: [Option<f64>; 2]) {
+    let at = |t: &Trace, c: Option<f64>| c.map(|c| t.y[x.partition_point(|v| *v < c).min(x.len() - 1)]);
+    egui::Grid::new("an_measures").striped(true).spacing([14.0, 3.0]).show(ui, |ui| {
+        let mut heads = vec!["Señal", "Mínimo", "Máximo", "Pico a pico"];
+        if in_time {
+            heads.extend(["Media", "Eficaz", "Frecuencia"]);
+        }
+        if cursors[0].is_some() {
+            heads.push("En A");
+        }
+        if cursors[1].is_some() {
+            heads.extend(["En B", "B − A"]);
+        }
+        for h in heads {
+            ui.label(RichText::new(h).strong().small());
+        }
+        ui.end_row();
+        for (i, t) in traces.iter().enumerate() {
+            let Some(m) = jerasim_engine::analog::measure(x, &t.y) else { continue };
+            let show = |v: f64| if t.unit == "dB" { format!("{v:.2} dB") } else { format_value(v, t.unit) };
+            ui.label(RichText::new(&t.name).color(SERIES[i % SERIES.len()]));
+            for v in [m.min, m.max, m.max - m.min] {
+                ui.label(RichText::new(show(v)).monospace().small());
+            }
+            if in_time {
+                ui.label(RichText::new(show(m.mean)).monospace().small());
+                ui.label(RichText::new(show(m.rms)).monospace().small());
+                ui.label(RichText::new(m.freq.map_or("—".to_string(), |f| format_value(f, "Hz"))).monospace().small());
+            }
+            let (a, b) = (at(t, cursors[0]), at(t, cursors[1]));
+            if let Some(a) = a {
+                ui.label(RichText::new(show(a)).monospace().small());
+            }
+            if let (Some(a), Some(b)) = (a, b) {
+                ui.label(RichText::new(show(b)).monospace().small());
+                ui.label(RichText::new(show(b - a)).monospace().small());
+            }
+            ui.end_row();
+        }
+    });
 }
 
 /// Round numbers that cover lo..hi in about `n` steps.
@@ -525,12 +696,25 @@ fn ticks(lo: f64, hi: f64, n: f64) -> Vec<f64> {
     v
 }
 
+/// Draws one plot. Returns the horizontal value touched, if it was.
 #[allow(clippy::too_many_arguments)]
-fn plot(ui: &mut egui::Ui, pal: &Palette, x: &[f64], x_name: &str, x_unit: &str, log_x: bool, unit: &str, traces: &[(usize, &Trace)], height: f32) {
-    let (resp, painter) = ui.allocate_painter(Vec2::new(ui.available_width(), height), Sense::hover());
+fn plot(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    x: &[f64],
+    x_name: &str,
+    x_unit: &str,
+    log_x: bool,
+    unit: &str,
+    traces: &[(usize, &Trace)],
+    height: f32,
+    cursors: [Option<f64>; 2],
+    track: &mut Option<f64>,
+) -> Option<f64> {
+    let (resp, painter) = ui.allocate_painter(Vec2::new(ui.available_width(), height), Sense::click_and_drag());
     let area = Rect::from_min_max(resp.rect.min + Vec2::new(62.0, 6.0), resp.rect.max - Vec2::new(30.0, 20.0));
     if x.len() < 2 || area.width() < 40.0 || area.height() < 30.0 {
-        return;
+        return None;
     }
     painter.rect_filled(area, 0.0, Color32::WHITE);
     let fx = |v: f64| if log_x { v.max(1e-30).log10() } else { v };
@@ -545,7 +729,7 @@ fn plot(ui: &mut egui::Ui, pal: &Palette, x: &[f64], x_name: &str, x_unit: &str,
         }
     }
     if lo > hi {
-        return;
+        return None;
     }
     let pad = if hi - lo < 1e-12 * (1.0 + hi.abs()) { hi.abs().max(1.0) * 0.1 } else { (hi - lo) * 0.06 };
     let (lo, hi) = (lo - pad, hi + pad);
@@ -576,11 +760,32 @@ fn plot(ui: &mut egui::Ui, pal: &Palette, x: &[f64], x_name: &str, x_unit: &str,
         let points: Vec<Pos2> = x.iter().zip(&t.y).filter(|(_, v)| v.is_finite()).map(|(xv, v)| Pos2::new(px(*xv), py(*v))).collect();
         clip.add(egui::Shape::line(points, Stroke::new(1.8, SERIES[i % SERIES.len()])));
     }
+    for (c, name) in cursors.iter().zip(["A", "B"]) {
+        if let Some(c) = c.filter(|c| fx(*c) >= x0 && fx(*c) <= x1) {
+            let xp = px(c);
+            clip.line_segment([Pos2::new(xp, area.min.y), Pos2::new(xp, area.max.y)], Stroke::new(1.4, pal.accent));
+            clip.text(Pos2::new(xp + 3.0, area.max.y - 2.0), Align2::LEFT_BOTTOM, name, small.clone(), pal.accent);
+        }
+    }
     // Under the finger: the values at that point.
-    let hover = ui.input(|i| i.pointer.latest_pos()).filter(|p| area.contains(*p)).map(|p| {
+    let nearest = |p: Pos2| {
         let target = x0 + ((p.x - area.min.x) / area.width()) as f64 * (x1 - x0);
-        let k = x.partition_point(|v| fx(*v) < target).min(x.len() - 1);
-        painter.line_segment([Pos2::new(px(x[k]), area.min.y), Pos2::new(px(x[k]), area.max.y)], Stroke::new(1.0, pal.dim));
+        x.partition_point(|v| fx(*v) < target).min(x.len() - 1)
+    };
+    // The finger (or the mouse) over any of the plots moves the reading on all of them.
+    let over = if resp.dragged() || resp.is_pointer_button_down_on() { resp.interact_pointer_pos() } else { resp.hover_pos() };
+    if let Some(p) = over.filter(|p| p.x >= area.min.x && p.x <= area.max.x) {
+        *track = Some(x[nearest(p)]);
+        ui.ctx().request_repaint();
+    }
+    let hover = track.filter(|t| fx(*t) >= x0 - 1e-12 && fx(*t) <= x1 + 1e-12).map(|t| {
+        let k = x.partition_point(|v| *v < t).min(x.len() - 1);
+        clip.line_segment([Pos2::new(px(x[k]), area.min.y), Pos2::new(px(x[k]), area.max.y)], Stroke::new(1.0, pal.text));
+        for (i, tr) in traces {
+            if let Some(v) = tr.y.get(k).filter(|v| v.is_finite()) {
+                clip.circle_filled(Pos2::new(px(x[k]), py(*v)), 3.5, SERIES[i % SERIES.len()]);
+            }
+        }
         k
     });
     let mut y = area.min.y + 4.0;
@@ -605,9 +810,7 @@ fn plot(ui: &mut egui::Ui, pal: &Palette, x: &[f64], x_name: &str, x_unit: &str,
         painter.galley(r.min + Vec2::new(3.0, 1.0), g, color);
         y += 15.0;
     }
-    if hover.is_some() {
-        ui.ctx().request_repaint();
-    }
+    resp.interact_pointer_pos().filter(|p| resp.clicked() && area.contains(*p)).map(|p| x[nearest(p)])
 }
 
 /// Draws a part with its usual symbol. Points are given on the part before turning it.
@@ -670,17 +873,21 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
             pts.push((60.0, 10.0));
             line(&pts);
         }
-        K::Diode | K::Led => {
+        K::Diode | K::Led | K::Zener => {
             line(&[(0.0, 10.0), (20.0, 10.0)]);
             line(&[(20.0, 2.0), (20.0, 18.0), (40.0, 10.0), (20.0, 2.0)]);
             line(&[(40.0, 2.0), (40.0, 18.0)]);
             line(&[(40.0, 10.0), (60.0, 10.0)]);
+            if p.kind == K::Zener {
+                line(&[(36.0, 0.0), (40.0, 2.0)]);
+                line(&[(40.0, 18.0), (44.0, 20.0)]);
+            }
             if p.kind == K::Led {
                 line(&[(30.0, 0.0), (36.0, -7.0)]);
                 line(&[(38.0, 0.0), (44.0, -7.0)]);
             }
         }
-        K::Vdc | K::Vsine | K::Vpulse | K::Idc => {
+        K::Vdc | K::Vsine | K::Vpulse | K::Vtri | K::Idc => {
             line(&[(20.0, 0.0), (20.0, 12.0)]);
             line(&[(20.0, 48.0), (20.0, 60.0)]);
             circle(20.0, 30.0, 18.0);
@@ -694,6 +901,10 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
                         (0..=16).map(|s| (10.0 + 20.0 * s as f32 / 16.0, 30.0 - 7.0 * (std::f32::consts::TAU * s as f32 / 16.0).sin())).collect();
                     line(&pts);
                     text(31.0, 17.0, "+");
+                }
+                K::Vtri => {
+                    line(&[(9.0, 30.0), (14.0, 23.0), (24.0, 37.0), (31.0, 27.0)]);
+                    text(31.0, 16.0, "+");
                 }
                 K::Vpulse => {
                     line(&[(9.0, 36.0), (14.0, 36.0), (14.0, 24.0), (22.0, 24.0), (22.0, 36.0), (30.0, 36.0), (30.0, 24.0)]);
@@ -737,6 +948,73 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
             text(19.0, 20.0, "−");
             text(19.0, 60.0, "+");
         }
+        K::Switch => {
+            line(&[(0.0, 10.0), (18.0, 10.0)]);
+            line(&[(42.0, 10.0), (60.0, 10.0)]);
+            let open = p.params.first().is_some_and(|v| v.trim() == "0");
+            line(&[(18.0, 10.0), if open { (40.0, 0.0) } else { (42.0, 10.0) }]);
+            painter.circle_filled(m(18.0, 10.0), 2.6 * z, color);
+            painter.circle_filled(m(42.0, 10.0), 2.6 * z, color);
+        }
+        K::Pot => {
+            line(&[
+                (0.0, 10.0),
+                (12.0, 10.0),
+                (15.0, 3.0),
+                (21.0, 17.0),
+                (27.0, 3.0),
+                (33.0, 17.0),
+                (39.0, 3.0),
+                (45.0, 17.0),
+                (48.0, 10.0),
+                (60.0, 10.0),
+            ]);
+            line(&[(30.0, 40.0), (30.0, 26.0)]);
+            filled(&[(30.0, 19.0), (26.0, 27.0), (34.0, 27.0)]);
+        }
+        K::Transformer => {
+            for (x, lead, bulge) in [(20.0, 0.0, 1.0), (40.0, 60.0, -1.0)] {
+                let mut pts = vec![(lead, 10.0), (x, 10.0)];
+                for bump in 0..6 {
+                    for s in 1..=6 {
+                        let a = std::f32::consts::PI * s as f32 / 6.0;
+                        pts.push((x + bulge * 5.0 * a.sin(), 15.0 + 10.0 * bump as f32 - 5.0 * a.cos()));
+                    }
+                }
+                pts.push((lead, 70.0));
+                line(&pts);
+            }
+            line(&[(28.5, 12.0), (28.5, 68.0)]);
+            line(&[(31.5, 12.0), (31.5, 68.0)]);
+        }
+        K::Vcvs | K::Vccs => {
+            line(&[(0.0, 10.0), (14.0, 10.0)]);
+            line(&[(0.0, 50.0), (14.0, 50.0)]);
+            text(21.0, 10.0, "+");
+            text(21.0, 50.0, "−");
+            line(&[(80.0, 10.0), (60.0, 10.0), (60.0, 14.0)]);
+            line(&[(60.0, 46.0), (60.0, 50.0), (80.0, 50.0)]);
+            painter.add(egui::Shape::convex_polygon(vec![m(60.0, 14.0), m(76.0, 30.0), m(60.0, 46.0), m(44.0, 30.0)], pal.part_fill, stroke));
+            if p.kind == K::Vcvs {
+                text(60.0, 23.0, "+");
+                text(60.0, 37.0, "−");
+            } else {
+                line(&[(60.0, 21.0), (60.0, 34.0)]);
+                filled(&[(60.0, 40.0), (56.0, 32.0), (64.0, 32.0)]);
+            }
+        }
+        K::ProbeDiff => {
+            line(&[(0.0, 10.0), (10.0, 10.0)]);
+            line(&[(0.0, 50.0), (10.0, 50.0)]);
+            painter.add(egui::Shape::convex_polygon(
+                vec![m(10.0, 2.0), m(40.0, 2.0), m(40.0, 58.0), m(10.0, 58.0)],
+                pal.ok.gamma_multiply(0.18),
+                Stroke::new(stroke.width, if selected { pal.accent } else { pal.ok }),
+            ));
+            text(18.0, 10.0, "+");
+            text(18.0, 50.0, "−");
+            text(26.0, 30.0, &p.label);
+        }
         K::Probe => {
             line(&[(0.0, 10.0), (8.0, 10.0)]);
             painter.add(egui::Shape::convex_polygon(
@@ -754,12 +1032,13 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
         }
     }
     // The name and the value, beside the part where they do not cover its pins.
-    if !matches!(p.kind, K::Ground | K::Probe) {
+    if !matches!(p.kind, K::Ground | K::Probe | K::ProbeDiff) {
         let size = p.size();
         let body = Rect::from_min_size(to(o), Vec2::new(size[0], size[1]) * z);
         let summary = p.summary();
-        let above =
-            p.kind == K::OpAmp || (matches!(p.kind, K::Resistor | K::Capacitor | K::Inductor | K::Diode | K::Led | K::Ammeter) && size[0] > size[1]);
+        let above = p.kind == K::OpAmp
+            || (matches!(p.kind, K::Resistor | K::Capacitor | K::Inductor | K::Diode | K::Led | K::Zener | K::Switch | K::Ammeter)
+                && size[0] > size[1]);
         if above {
             painter.text(body.center_top() - Vec2::new(0.0, 2.0), Align2::CENTER_BOTTOM, &p.label, font.clone(), pal.text);
             painter.text(body.center_bottom() + Vec2::new(0.0, 2.0), Align2::CENTER_TOP, summary, font, pal.dim);

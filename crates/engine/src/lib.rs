@@ -3,8 +3,10 @@
 //! circuits with memories (`circuit`). A project file (`.jsim`) holds one of each.
 
 pub mod analog;
+pub mod asc;
 pub mod circuit;
 pub mod fsm;
+pub mod library;
 pub mod logic;
 pub mod schematic;
 pub mod spice;
@@ -88,11 +90,26 @@ impl Project {
     }
 }
 
-/// Bytes as text: UTF-8, or the one-byte encoding older programs use, without `\r`.
+/// Bytes as text: UTF-8, UTF-16 (as some Windows programs save), or the one-byte encoding
+/// older programs use; without `\r`.
 pub fn decode_text(bytes: &[u8]) -> String {
-    let text = match std::str::from_utf8(bytes) {
-        Ok(s) => s.to_string(),
-        Err(_) => bytes.iter().map(|&b| b as char).collect(),
+    let wide = |b: &[u8], big: bool| -> String {
+        let units: Vec<u16> =
+            b.chunks_exact(2).map(|c| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }).collect();
+        String::from_utf16_lossy(&units)
+    };
+    let text = if bytes.starts_with(&[0xFF, 0xFE]) {
+        wide(&bytes[2..], false)
+    } else if bytes.starts_with(&[0xFE, 0xFF]) {
+        wide(&bytes[2..], true)
+    } else if bytes.len() >= 4 && bytes.iter().skip(1).step_by(2).take(64).all(|b| *b == 0) {
+        // No mark, but every other byte is zero: plain text in UTF-16.
+        wide(bytes, false)
+    } else {
+        match std::str::from_utf8(bytes) {
+            Ok(s) => s.to_string(),
+            Err(_) => bytes.iter().map(|&b| b as char).collect(),
+        }
     };
     text.replace("\r\n", "\n")
 }

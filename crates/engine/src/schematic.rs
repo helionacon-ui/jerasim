@@ -21,8 +21,17 @@ pub enum PartKind {
     Nmos,
     Pmos,
     OpAmp,
+    Zener,
+    Vtri,
+    Switch,
+    Pot,
+    Transformer,
+    Vcvs,
+    Vccs,
     /// Marks a node to measure and plot its voltage.
     Probe,
+    /// Measures and plots the voltage between two nodes.
+    ProbeDiff,
     /// Measures and plots the current through it.
     Ammeter,
 }
@@ -36,13 +45,30 @@ pub struct Pin {
 }
 
 impl PartKind {
-    pub const ALL: [(&'static str, &'static [PartKind]); 5] = [
-        ("Básicos", &[PartKind::Ground, PartKind::Resistor, PartKind::Capacitor, PartKind::Inductor]),
-        ("Fuentes", &[PartKind::Vdc, PartKind::Vsine, PartKind::Vpulse, PartKind::Idc]),
-        ("Diodos", &[PartKind::Diode, PartKind::Led]),
+    pub const ALL: [(&'static str, &'static [PartKind]); 6] = [
+        (
+            "Básicos",
+            &[PartKind::Ground, PartKind::Resistor, PartKind::Capacitor, PartKind::Inductor, PartKind::Pot, PartKind::Switch, PartKind::Transformer],
+        ),
+        ("Fuentes", &[PartKind::Vdc, PartKind::Vsine, PartKind::Vpulse, PartKind::Vtri, PartKind::Idc]),
+        ("Fuentes controladas", &[PartKind::Vcvs, PartKind::Vccs]),
+        ("Diodos", &[PartKind::Diode, PartKind::Zener, PartKind::Led]),
         ("Transistores y amplificadores", &[PartKind::Npn, PartKind::Pnp, PartKind::Nmos, PartKind::Pmos, PartKind::OpAmp]),
-        ("Medida", &[PartKind::Probe, PartKind::Ammeter]),
+        ("Medida", &[PartKind::Probe, PartKind::ProbeDiff, PartKind::Ammeter]),
     ];
+
+    /// The kind of library model that fits this part, if any.
+    pub fn model_kind(self) -> Option<&'static str> {
+        match self {
+            PartKind::Diode | PartKind::Zener | PartKind::Led => Some("d"),
+            PartKind::Npn => Some("npn"),
+            PartKind::Pnp => Some("pnp"),
+            PartKind::Nmos => Some("nmos"),
+            PartKind::Pmos => Some("pmos"),
+            PartKind::OpAmp => Some("opamp"),
+            _ => None,
+        }
+    }
 
     pub fn title(self) -> &'static str {
         match self {
@@ -61,7 +87,15 @@ impl PartKind {
             PartKind::Nmos => "MOSFET de canal N",
             PartKind::Pmos => "MOSFET de canal P",
             PartKind::OpAmp => "Amplificador operacional",
+            PartKind::Zener => "Diodo Zener",
+            PartKind::Vtri => "Fuente triangular",
+            PartKind::Switch => "Interruptor",
+            PartKind::Pot => "Potenciómetro",
+            PartKind::Transformer => "Transformador",
+            PartKind::Vcvs => "Fuente de tensión controlada por tensión",
+            PartKind::Vccs => "Fuente de corriente controlada por tensión",
             PartKind::Probe => "Sonda de tensión",
+            PartKind::ProbeDiff => "Sonda diferencial (entre dos puntos)",
             PartKind::Ammeter => "Amperímetro",
         }
     }
@@ -73,13 +107,18 @@ impl PartKind {
             PartKind::Resistor => "R",
             PartKind::Capacitor => "C",
             PartKind::Inductor => "L",
-            PartKind::Vdc | PartKind::Vsine | PartKind::Vpulse => "V",
+            PartKind::Vdc | PartKind::Vsine | PartKind::Vpulse | PartKind::Vtri => "V",
+            PartKind::Switch => "SW",
+            PartKind::Pot => "P",
+            PartKind::Transformer => "T",
+            PartKind::Vcvs => "E",
+            PartKind::Vccs => "G",
             PartKind::Idc => "I",
-            PartKind::Diode | PartKind::Led => "D",
+            PartKind::Diode | PartKind::Led | PartKind::Zener => "D",
             PartKind::Npn | PartKind::Pnp => "Q",
             PartKind::Nmos | PartKind::Pmos => "M",
             PartKind::OpAmp => "U",
-            PartKind::Probe => "S",
+            PartKind::Probe | PartKind::ProbeDiff => "S",
             PartKind::Ammeter => "A",
         }
     }
@@ -87,7 +126,7 @@ impl PartKind {
     /// Its parameters: name and value to start with.
     pub fn params(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            PartKind::Ground | PartKind::Probe | PartKind::Ammeter => &[],
+            PartKind::Ground | PartKind::Probe | PartKind::ProbeDiff | PartKind::Ammeter => &[],
             PartKind::Resistor => &[("Resistencia (Ω)", "1k")],
             PartKind::Capacitor => &[("Capacidad (F)", "1u")],
             PartKind::Inductor => &[("Inductancia (H)", "10m")],
@@ -97,11 +136,18 @@ impl PartKind {
                 &[("Nivel bajo (V)", "0"), ("Nivel alto (V)", "5"), ("Periodo (s)", "1m"), ("Ancho (s)", "0.5m"), ("Flancos (s)", "1u")]
             }
             PartKind::Idc => &[("Corriente (A)", "1m")],
-            PartKind::Diode => &[("Is (A)", "1e-14"), ("n", "1")],
-            PartKind::Led => &[("Is (A)", "1e-18"), ("n", "2")],
-            PartKind::Npn | PartKind::Pnp => &[("Beta", "100"), ("Is (A)", "1e-14")],
+            PartKind::Diode => &[("Is (A)", "1e-14"), ("n", "1"), ("Ruptura (V)", "0")],
+            PartKind::Zener => &[("Is (A)", "1e-14"), ("n", "1"), ("Vz (V)", "5.1")],
+            PartKind::Led => &[("Is (A)", "1e-18"), ("n", "2"), ("Ruptura (V)", "0")],
+            PartKind::Npn | PartKind::Pnp => &[("Beta", "100"), ("Is (A)", "1e-14"), ("Beta inversa", "1")],
+            PartKind::Vtri => &[("Amplitud (V)", "1"), ("Frecuencia (Hz)", "1k"), ("Continua (V)", "0")],
+            PartKind::Switch => &[("Cerrado (1) o abierto (0)", "1")],
+            PartKind::Pot => &[("Resistencia total (Ω)", "10k"), ("Cursor (%)", "50")],
+            PartKind::Transformer => &[("L primario (H)", "100m"), ("L secundario (H)", "1m"), ("Acoplamiento", "0.999")],
+            PartKind::Vcvs => &[("Ganancia (V/V)", "10")],
+            PartKind::Vccs => &[("Transconductancia (A/V)", "1m")],
             PartKind::Nmos | PartKind::Pmos => &[("Kp (A/V²)", "2m"), ("Vt (V)", "1"), ("Lambda (1/V)", "0")],
-            PartKind::OpAmp => &[("Ganancia", "100k"), ("Saturación (V)", "13")],
+            PartKind::OpAmp => &[("Ganancia", "100k"), ("Saturación (V)", "13"), ("GBW (Hz, 0 = ideal)", "0")],
         }
     }
 
@@ -109,11 +155,17 @@ impl PartKind {
     pub fn size(self) -> [f32; 2] {
         match self {
             PartKind::Ground => [40.0, 20.0],
-            PartKind::Resistor | PartKind::Capacitor | PartKind::Inductor | PartKind::Diode | PartKind::Led => [60.0, 20.0],
-            PartKind::Vdc | PartKind::Vsine | PartKind::Vpulse | PartKind::Idc => [40.0, 60.0],
+            PartKind::Resistor | PartKind::Capacitor | PartKind::Inductor | PartKind::Diode | PartKind::Led | PartKind::Zener | PartKind::Switch => {
+                [60.0, 20.0]
+            }
+            PartKind::Vdc | PartKind::Vsine | PartKind::Vpulse | PartKind::Vtri | PartKind::Idc => [40.0, 60.0],
+            PartKind::Pot => [60.0, 40.0],
+            PartKind::Transformer => [60.0, 80.0],
+            PartKind::Vcvs | PartKind::Vccs => [80.0, 60.0],
             PartKind::Npn | PartKind::Pnp | PartKind::Nmos | PartKind::Pmos => [40.0, 60.0],
             PartKind::OpAmp => [80.0, 80.0],
             PartKind::Probe => [40.0, 20.0],
+            PartKind::ProbeDiff => [40.0, 60.0],
             PartKind::Ammeter => [40.0, 40.0],
         }
     }
@@ -122,13 +174,17 @@ impl PartKind {
         let p = |name, x, y, dir| Pin { name, at: [x, y], dir };
         match self {
             PartKind::Ground => vec![p("", 20.0, 0.0, 3)],
-            PartKind::Resistor | PartKind::Capacitor | PartKind::Inductor => vec![p("1", 0.0, 10.0, 1), p("2", 60.0, 10.0, 0)],
-            PartKind::Diode | PartKind::Led => vec![p("A", 0.0, 10.0, 1), p("K", 60.0, 10.0, 0)],
-            PartKind::Vdc | PartKind::Vsine | PartKind::Vpulse | PartKind::Idc => vec![p("+", 20.0, 0.0, 3), p("-", 20.0, 60.0, 2)],
+            PartKind::Resistor | PartKind::Capacitor | PartKind::Inductor | PartKind::Switch => vec![p("1", 0.0, 10.0, 1), p("2", 60.0, 10.0, 0)],
+            PartKind::Diode | PartKind::Led | PartKind::Zener => vec![p("A", 0.0, 10.0, 1), p("K", 60.0, 10.0, 0)],
+            PartKind::Pot => vec![p("1", 0.0, 10.0, 1), p("2", 60.0, 10.0, 0), p("cursor", 30.0, 40.0, 2)],
+            PartKind::Transformer => vec![p("P1", 0.0, 10.0, 1), p("P2", 0.0, 70.0, 1), p("S1", 60.0, 10.0, 0), p("S2", 60.0, 70.0, 0)],
+            PartKind::Vcvs | PartKind::Vccs => vec![p("c+", 0.0, 10.0, 1), p("c-", 0.0, 50.0, 1), p("+", 80.0, 10.0, 0), p("-", 80.0, 50.0, 0)],
+            PartKind::Vdc | PartKind::Vsine | PartKind::Vpulse | PartKind::Vtri | PartKind::Idc => vec![p("+", 20.0, 0.0, 3), p("-", 20.0, 60.0, 2)],
             PartKind::Npn | PartKind::Pnp => vec![p("C", 30.0, 0.0, 3), p("B", 0.0, 30.0, 1), p("E", 30.0, 60.0, 2)],
             PartKind::Nmos | PartKind::Pmos => vec![p("D", 30.0, 0.0, 3), p("G", 0.0, 30.0, 1), p("S", 30.0, 60.0, 2)],
             PartKind::OpAmp => vec![p("-", 0.0, 20.0, 1), p("+", 0.0, 60.0, 1), p("out", 80.0, 40.0, 0)],
             PartKind::Probe => vec![p("", 0.0, 10.0, 1)],
+            PartKind::ProbeDiff => vec![p("+", 0.0, 10.0, 1), p("-", 0.0, 50.0, 1)],
             PartKind::Ammeter => vec![p("+", 0.0, 20.0, 1), p("-", 40.0, 20.0, 0)],
         }
     }
@@ -145,6 +201,9 @@ pub struct Part {
     pub label: String,
     #[serde(default)]
     pub params: Vec<String>,
+    /// The library model its values were taken from, if any.
+    #[serde(default)]
+    pub model: String,
 }
 
 impl Part {
@@ -178,9 +237,20 @@ impl Part {
         let get = |i: usize| self.params.get(i).cloned().unwrap_or_default();
         match self.kind {
             PartKind::Resistor | PartKind::Capacitor | PartKind::Inductor | PartKind::Vdc | PartKind::Idc => get(0),
-            PartKind::Vsine => format!("{} / {}", get(0), get(1)),
+            PartKind::Vsine | PartKind::Vtri => format!("{} / {}", get(0), get(1)),
+            PartKind::Pot => format!("{} · {} %", get(0), get(1)),
+            PartKind::Zener => format!("{} V", get(2)),
+            PartKind::Switch => {
+                if get(0).trim() == "0" {
+                    "abierto".into()
+                } else {
+                    "cerrado".into()
+                }
+            }
+            PartKind::Vcvs | PartKind::Vccs => format!("×{}", get(0)),
             PartKind::Vpulse => format!("{}-{} / {}", get(0), get(1), get(2)),
-            PartKind::Npn | PartKind::Pnp => format!("β={}", get(0)),
+            PartKind::Npn | PartKind::Pnp if self.model.is_empty() => format!("β={}", get(0)),
+            _ if !self.model.is_empty() => self.model.clone(),
             _ => String::new(),
         }
     }
@@ -265,7 +335,8 @@ pub struct Built {
     pub net: Netlist,
     pub pin_node: Vec<((u32, u8), usize)>,
     /// (name, node) of each voltage probe; (name, element) of each ammeter and source.
-    pub probes: Vec<(String, usize)>,
+    /// Each voltage probe: its name, its node and the node it is measured against.
+    pub probes: Vec<(String, usize, usize)>,
     pub meters: Vec<(String, usize)>,
     pub node_names: Vec<String>,
 }
@@ -278,7 +349,15 @@ impl Schematic {
         } else {
             (1..).map(|i| format!("{}{i}", kind.prefix())).find(|l| !self.parts.iter().any(|p| p.label == *l)).unwrap_or_default()
         };
-        self.parts.push(Part { id: self.next_id, kind, pos, rot: 0, label, params: kind.params().iter().map(|p| p.1.to_string()).collect() });
+        self.parts.push(Part {
+            id: self.next_id,
+            kind,
+            pos,
+            rot: 0,
+            label,
+            params: kind.params().iter().map(|p| p.1.to_string()).collect(),
+            model: String::new(),
+        });
         self.next_id
     }
     pub fn part(&self, id: u32) -> Option<&Part> {
@@ -356,17 +435,31 @@ impl Schematic {
             let elem = match p.kind {
                 PartKind::Ground => continue,
                 PartKind::Probe => {
-                    probes.push((p.label.clone(), n(0)));
+                    probes.push((p.label.clone(), n(0), 0));
                     if n(0) != 0 {
                         node_names[n(0)] = p.label.clone();
                     }
                     continue;
                 }
+                PartKind::ProbeDiff => {
+                    probes.push((p.label.clone(), n(0), n(1)));
+                    continue;
+                }
                 PartKind::Resistor => Elem::R { a: n(0), b: n(1), r: positive(0)? },
                 PartKind::Capacitor => Elem::C { a: n(0), b: n(1), c: positive(0)? },
                 PartKind::Inductor => Elem::L { a: n(0), b: n(1), l: positive(0)? },
+                PartKind::Switch => Elem::R { a: n(0), b: n(1), r: if v(0)? != 0.0 { 1e-3 } else { 1e12 } },
+                PartKind::Pot => {
+                    let (total, at) = (positive(0)?, (v(1)? / 100.0).clamp(0.0, 1.0));
+                    net.elems.push((format!("{}a", p.label), Elem::R { a: n(0), b: n(2), r: (total * at).max(1e-3) }));
+                    Elem::R { a: n(2), b: n(1), r: (total * (1.0 - at)).max(1e-3) }
+                }
+                PartKind::Transformer => Elem::Xfmr { p1: n(0), n1: n(1), p2: n(2), n2: n(3), l1: positive(0)?, l2: positive(1)?, k: v(2)? },
+                PartKind::Vcvs => Elem::E { cp: n(0), cn: n(1), p: n(2), n: n(3), gain: v(0)? },
+                PartKind::Vccs => Elem::G { cp: n(0), cn: n(1), p: n(2), n: n(3), gm: v(0)? },
                 PartKind::Vdc => Elem::V { p: n(0), n: n(1), wave: Wave::Dc(v(0)?), ac: 0.0 },
                 PartKind::Vsine => Elem::V { p: n(0), n: n(1), wave: Wave::Sine { amp: v(0)?, freq: v(1)?, offset: v(2)? }, ac: 1.0 },
+                PartKind::Vtri => Elem::V { p: n(0), n: n(1), wave: Wave::Triangle { amp: v(0)?, freq: positive(1)?, offset: v(2)? }, ac: 1.0 },
                 PartKind::Vpulse => {
                     let (period, width, edge) = (positive(2)?, positive(3)?, positive(4)?);
                     Elem::V {
@@ -377,14 +470,20 @@ impl Schematic {
                     }
                 }
                 PartKind::Idc => Elem::I { p: n(1), n: n(0), wave: Wave::Dc(v(0)?) },
-                PartKind::Diode | PartKind::Led => Elem::D { a: n(0), k: n(1), is: positive(0)?, n: positive(1)? },
+                PartKind::Diode | PartKind::Led | PartKind::Zener => {
+                    Elem::D { a: n(0), k: n(1), is: positive(0)?, n: positive(1)?, bv: v(2)?.max(0.0) }
+                }
                 PartKind::Npn | PartKind::Pnp => {
-                    Elem::Bjt { c: n(0), b: n(1), e: n(2), pnp: p.kind == PartKind::Pnp, bf: positive(0)?, is: positive(1)?, br: 1.0 }
+                    Elem::Bjt { c: n(0), b: n(1), e: n(2), pnp: p.kind == PartKind::Pnp, bf: positive(0)?, is: positive(1)?, br: positive(2)? }
                 }
                 PartKind::Nmos | PartKind::Pmos => {
                     Elem::Mos { d: n(0), g: n(1), s: n(2), pch: p.kind == PartKind::Pmos, kp: positive(0)?, vt: v(1)?, lambda: v(2)? }
                 }
-                PartKind::OpAmp => Elem::OpAmp { n: n(0), p: n(1), out: n(2), gain: positive(0)?, vsat: positive(1)? },
+                PartKind::OpAmp => {
+                    add_opamp(&mut net, &p.label, n(1), n(0), n(2), positive(0)?, positive(1)?, v(2)?);
+                    node_names.resize(net.nodes, String::new());
+                    continue;
+                }
                 PartKind::Ammeter => Elem::V { p: n(0), n: n(1), wave: Wave::Dc(0.0), ac: 0.0 },
             };
             if matches!(p.kind, PartKind::Ammeter) {
@@ -408,12 +507,19 @@ impl Schematic {
         let a = &self.analysis;
         let num = |text: &str, what: &str| parse_value(text).ok_or_else(|| format!("«{text}» no es un valor válido para {what}"));
         // What gets plotted: the probes and the ammeters; without probes, every node.
-        let nodes: Vec<(String, usize)> =
-            if b.probes.is_empty() { (1..b.net.nodes).map(|i| (b.node_names[i].clone(), i)).take(8).collect() } else { b.probes.clone() };
+        let nodes: Vec<(String, usize, usize)> = if b.probes.is_empty() {
+            (1..b.net.nodes).filter(|i| !b.node_names[*i].is_empty()).map(|i| (b.node_names[i].clone(), i, 0)).take(8).collect()
+        } else {
+            b.probes.clone()
+        };
         let plot = |sweep: &crate::analog::Sweep| -> Vec<Trace> {
             let mut traces: Vec<Trace> = nodes
                 .iter()
-                .map(|(name, n)| Trace { name: format!("V({name})"), unit: "V", y: sweep.sol.iter().map(|s| b.net.volt(s, *n)).collect() })
+                .map(|(name, n, r)| Trace {
+                    name: format!("V({name})"),
+                    unit: "V",
+                    y: sweep.sol.iter().map(|s| b.net.volt(s, *n) - b.net.volt(s, *r)).collect(),
+                })
                 .collect();
             for (name, e) in &b.meters {
                 traces.push(Trace {
@@ -428,10 +534,10 @@ impl Schematic {
             AnKind::Op => {
                 let x = b.net.op()?;
                 let mut lines: Vec<(String, String)> =
-                    nodes.iter().map(|(name, n)| (format!("V({name})"), format_value(b.net.volt(&x, *n), "V"))).collect();
+                    nodes.iter().map(|(name, n, r)| (format!("V({name})"), format_value(b.net.volt(&x, *n) - b.net.volt(&x, *r), "V"))).collect();
                 for (k, (name, e)) in b.net.elems.iter().enumerate() {
                     let meter = b.meters.iter().any(|m| m.1 == k);
-                    if let Some(i) = b.net.current(&x, k).filter(|_| !matches!(e, Elem::I { .. })) {
+                    if let Some(i) = b.net.current(&x, k).filter(|_| !matches!(e, Elem::I { .. }) && !name.contains('.')) {
                         // An ammeter reads the current that goes in by its + pin.
                         lines.push((format!("I({name})"), format_value(if meter { -i } else { i }, "A")));
                     }
@@ -470,21 +576,25 @@ impl Schematic {
                 })
             }
             AnKind::Ac => {
+                let diff = |s: &[crate::analog::C64], n: usize, r: usize| {
+                    let (a, c) = (b.net.volt_c(s, n), b.net.volt_c(s, r));
+                    crate::analog::C64::new(a.re - c.re, a.im - c.im)
+                };
                 let ac = b.net.ac(num(&a.f1, "la frecuencia inicial")?, num(&a.f2, "la frecuencia final")?, 241)?;
                 let traces = nodes
                     .iter()
-                    .map(|(name, n)| Trace {
+                    .map(|(name, n, r)| Trace {
                         name: format!("V({name})"),
                         unit: "dB",
-                        y: ac.sol.iter().map(|s| 20.0 * b.net.volt_c(s, *n).abs().max(1e-12).log10()).collect(),
+                        y: ac.sol.iter().map(|s| 20.0 * diff(s, *n, *r).abs().max(1e-12).log10()).collect(),
                     })
                     .collect();
                 let phase = nodes
                     .iter()
-                    .map(|(name, n)| Trace {
+                    .map(|(name, n, r)| Trace {
                         name: format!("V({name})"),
                         unit: "°",
-                        y: unwrap_phase(ac.sol.iter().map(|s| b.net.volt_c(s, *n).deg())),
+                        y: unwrap_phase(ac.sol.iter().map(|s| diff(s, *n, *r).deg())),
                     })
                     .collect();
                 Ok(Output::Plot {
@@ -499,6 +609,22 @@ impl Schematic {
             }
         }
     }
+}
+
+/// Adds an amplifier to a netlist. With a gain-bandwidth product it gets one pole: the gain
+/// stage feeds an RC and a follower gives the output, on two nodes of its own.
+#[allow(clippy::too_many_arguments)]
+pub fn add_opamp(net: &mut Netlist, name: &str, p: usize, n: usize, out: usize, gain: f64, vsat: f64, gbw: f64) {
+    if gbw <= 0.0 {
+        net.elems.push((name.to_string(), Elem::OpAmp { p, n, out, gain, vsat }));
+        return;
+    }
+    let (a, b) = (net.nodes, net.nodes + 1);
+    net.nodes += 2;
+    net.elems.push((name.to_string(), Elem::OpAmp { p, n, out: a, gain, vsat }));
+    net.elems.push((format!("{name}.r"), Elem::R { a, b, r: 1e3 }));
+    net.elems.push((format!("{name}.c"), Elem::C { a: b, b: 0, c: gain / (2.0 * std::f64::consts::PI * gbw * 1e3) }));
+    net.elems.push((format!("{name}.s"), Elem::OpAmp { p: b, n: out, out, gain: 1e6, vsat: 1e6 }));
 }
 
 /// Phase without the jumps of 360° at ±180°.
@@ -664,5 +790,51 @@ pub fn examples() -> Vec<(&'static str, Schematic)> {
     d.probe("sal", 390.0, 60.0, (r, 0));
     d.0.analysis = Analysis { kind: AnKind::Ac, f1: "100".into(), f2: "100k".into(), ..Default::default() };
     out.push(("RLC serie: resonancia", d.0));
+
+    // Zener regulator, swept: the output follows the input until the Zener takes over.
+    let mut d = Draw(Schematic::default());
+    let v = d.part(K::Vdc, 60.0, 100.0, 0, &["12"]);
+    let r = d.part(K::Resistor, 160.0, 60.0, 0, &["470"]);
+    let z = d.part(K::Zener, 270.0, 120.0, 3, &["1e-14", "1", "5.1"]);
+    let rl = d.part(K::Resistor, 350.0, 120.0, 1, &["1k"]);
+    let g = d.part(K::Ground, 200.0, 240.0, 0, &[]);
+    for (a, b) in [((v, 0), (r, 0)), ((r, 1), (z, 1)), ((r, 1), (rl, 0)), ((z, 0), (g, 0)), ((rl, 1), (g, 0)), ((v, 1), (g, 0))] {
+        d.wire(a, b);
+    }
+    d.probe("sal", 410.0, 60.0, (rl, 0));
+    d.0.analysis = Analysis { kind: AnKind::Dc, source: "V1".into(), from: "0".into(), to: "15".into(), ..Default::default() };
+    out.push(("Regulador con Zener (barrido)", d.0));
+
+    // Mains transformer, rectifier and filter, with a differential probe on the secondary.
+    let mut d = Draw(Schematic::default());
+    let v = d.part(K::Vsine, 40.0, 110.0, 0, &["100", "50", "0"]);
+    let t = d.part(K::Transformer, 140.0, 100.0, 0, &["1", "10m", "0.999"]);
+    let di = d.part(K::Diode, 260.0, 100.0, 0, &[]);
+    let c = d.part(K::Capacitor, 370.0, 130.0, 1, &["470u"]);
+    let rl = d.part(K::Resistor, 450.0, 130.0, 1, &["1k"]);
+    let g = d.part(K::Ground, 300.0, 260.0, 0, &[]);
+    let g2 = d.part(K::Ground, 40.0, 260.0, 0, &[]);
+    for (a, b) in [
+        ((v, 0), (t, 0)),
+        ((v, 1), (t, 1)),
+        ((v, 1), (g2, 0)),
+        ((t, 2), (di, 0)),
+        ((di, 1), (c, 0)),
+        ((di, 1), (rl, 0)),
+        ((t, 3), (g, 0)),
+        ((c, 1), (g, 0)),
+        ((rl, 1), (g, 0)),
+    ] {
+        d.wire(a, b);
+    }
+    let diff = d.part(K::ProbeDiff, 260.0, 150.0, 0, &[]);
+    if let Some(p) = d.0.part_mut(diff) {
+        p.label = "sec".into();
+    }
+    d.wire((t, 2), (diff, 0));
+    d.wire((t, 3), (diff, 1));
+    d.probe("sal", 510.0, 100.0, (rl, 0));
+    d.0.analysis = Analysis { kind: AnKind::Tran, stop: "80m".into(), ..Default::default() };
+    out.push(("Transformador, rectificador y filtro", d.0));
     out
 }

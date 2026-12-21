@@ -117,7 +117,7 @@ mod web {
         let document = web_sys::window().ok_or("no window")?.document().ok_or("no document")?;
         let input = document.create_element("input")?.dyn_into::<web_sys::HtmlInputElement>()?;
         input.set_type("file");
-        input.set_accept(".jsim,.json");
+        input.set_accept(".jsim,.json,.asc,.cir,.net,.sp,.lib,.sub,.mod,.txt");
 
         let on_change = Closure::<dyn FnMut(web_sys::Event)>::new(move |e: web_sys::Event| {
             let Some(target) = e.target() else { return };

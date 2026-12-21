@@ -134,6 +134,10 @@ pub struct App {
     dialog: Option<Dialog>,
     save_name: String,
     toast: Option<(String, bool, f64)>,
+    /// Undo: the project as it was before each change, the newest last; and what was undone.
+    past: Vec<Project>,
+    future: Vec<Project>,
+    seen: Project,
     keyboard_shown: bool,
     styled_for: Option<(Skin, bool)>,
     touch: bool,
@@ -187,11 +191,16 @@ impl App {
             dialog: None,
             save_name: String::new(),
             toast: None,
+            past: Vec::new(),
+            future: Vec::new(),
+            seen: Project::default(),
             keyboard_shown: false,
             styled_for: None,
             touch: cfg!(target_os = "android"),
         };
         app.startup_env();
+        app.seen = app.project.clone();
+        app.past.clear();
         app
     }
 
@@ -256,6 +265,9 @@ impl App {
         self.fsm.reset();
         self.analog.reset();
         self.dialog = None;
+        self.seen = self.project.clone();
+        self.past.clear();
+        self.future.clear();
     }
 
     /// The same, asking first when there are changes that were not saved.
@@ -308,18 +320,68 @@ impl App {
         }
     }
 
+    /// Steps back (or forward again) through the changes made to the project.
+    fn undo(&mut self, back: bool) {
+        let (from, to) = if back { (&mut self.past, &mut self.future) } else { (&mut self.future, &mut self.past) };
+        if let Some(p) = from.pop() {
+            to.push(std::mem::replace(&mut self.project, p));
+            self.seen = self.project.clone();
+            self.circuit.after_undo();
+        }
+    }
+
+    /// Remembers the project as it was whenever it has changed and no finger is down.
+    fn track_changes(&mut self, ctx: &egui::Context) {
+        if self.project != self.seen && !ctx.input(|i| i.pointer.any_down()) {
+            self.past.push(std::mem::replace(&mut self.seen, self.project.clone()));
+            if self.past.len() > 100 {
+                self.past.remove(0);
+            }
+            self.future.clear();
+        }
+    }
+
     /// A file that came from outside (another app, Descargas): checked, kept in the app's folder
     /// and opened.
     fn open_bytes(&mut self, name: &str, bytes: &[u8]) {
         let text = jerasim_engine::decode_text(bytes);
-        match Project::from_json(&text) {
-            Ok(p) => {
-                let stem = std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("importado").to_string();
-                let kept = self.store.write(&stem, &text).is_ok();
-                self.load_asking(p, if kept { files::clean_name(&stem) } else { String::new() });
-                self.say(format!("Abierto {name}"), false);
+        let ext = std::path::Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        match ext.as_str() {
+            // A schematic from a SPICE editor: converted to a list of connections.
+            "asc" => match jerasim_engine::asc::to_netlist(&text) {
+                Ok(list) => {
+                    self.project.netlist = list;
+                    self.tab = Tab::Analog;
+                    self.analog.open_list();
+                    self.say(format!("{name} convertido a lista de conexiones: pulsa Simular"), false);
+                }
+                Err(e) => self.say(format!("No se pudo convertir {name}: {e}"), true),
+            },
+            "cir" | "net" | "sp" | "spice" | "ckt" | "txt" => {
+                self.project.netlist = text;
+                self.tab = Tab::Analog;
+                self.analog.open_list();
+                self.say(format!("Abierto {name} como lista de conexiones"), false);
             }
-            Err(e) => self.say(format!("No se pudo abrir {name}: {e}"), true),
+            // Models and subcircuits: added to the list that is there.
+            "lib" | "sub" | "mod" | "model" | "inc" => {
+                if !self.project.netlist.ends_with('\n') && !self.project.netlist.is_empty() {
+                    self.project.netlist.push('\n');
+                }
+                self.project.netlist.push_str(&format!("* --- {name} ---\n{text}\n"));
+                self.tab = Tab::Analog;
+                self.analog.open_list();
+                self.say(format!("Modelos de {name} añadidos al final de la lista"), false);
+            }
+            _ => match Project::from_json(&text) {
+                Ok(p) => {
+                    let stem = std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("importado").to_string();
+                    let kept = self.store.write(&stem, &text).is_ok();
+                    self.load_asking(p, if kept { files::clean_name(&stem) } else { String::new() });
+                    self.say(format!("Abierto {name}"), false);
+                }
+                Err(e) => self.say(format!("No se pudo abrir {name}: {e}"), true),
+            },
         }
     }
 
@@ -360,6 +422,12 @@ impl App {
                 }
                 Some(4) => self.dialog = Some(Dialog::Examples),
                 _ => {}
+            }
+            if ui.add_enabled(!self.past.is_empty(), egui::Button::new("Deshacer")).clicked() {
+                self.undo(true);
+            }
+            if ui.add_enabled(!self.future.is_empty(), egui::Button::new("Rehacer")).clicked() {
+                self.undo(false);
             }
             if ui.button("Interfaz").on_hover_text("Cambiar entre Banco de trabajo y Esquema clásico").clicked() {
                 self.skin = None;
@@ -495,7 +563,7 @@ impl App {
                     ui.set_width(ui.available_width().min(380.0));
                     egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
                         if self.platform.can_pick_file() {
-                            if ui.button("Elegir un archivo .jsim de este dispositivo").clicked() {
+                            if ui.button("Elegir un archivo de este dispositivo (.jsim, .asc, .cir, .lib)").clicked() {
                                 self.platform.pick_file();
                                 keep = false;
                             }
@@ -535,9 +603,9 @@ impl App {
                             ui.separator();
                             ui.label(RichText::new("En Descargas/JeraSim").strong());
                             let suffix = format!(".{}", files::EXT);
-                            let found: Vec<String> = self.platform.list_downloads().into_iter().filter(|n| n.ends_with(&suffix)).collect();
+                            let found: Vec<String> = self.platform.list_downloads().into_iter().filter(|n| n.ends_with(&suffix) || [".asc", ".cir", ".net", ".lib", ".sub"].iter().any(|e| n.to_lowercase().ends_with(e))).collect();
                             if found.is_empty() {
-                                ui.label(RichText::new("No hay archivos .jsim ahí.").color(pal.dim));
+                                ui.label(RichText::new("No hay archivos .jsim, .asc, .cir ni .lib ahí.").color(pal.dim));
                             }
                             for name in found {
                                 ui.horizontal(|ui| {
@@ -689,7 +757,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Archivos",
-        "En Android los proyectos (.jsim) se guardan en la carpeta propia de la app, sin pedir permisos. Para sacarlos: «Guardar como» y «Guardar y copiar a Descargas». Para meterlos: «Abrir con JeraSim» desde el gestor de archivos, la carpeta Descargas/JeraSim o el cable USB. Lo que tengas en pantalla se conserva aunque cierres la app. En la versión web, «Guardar» descarga el archivo y «Abrir» deja elegir uno del dispositivo.",
+        "En Android los proyectos (.jsim) se guardan en la carpeta propia de la app, sin pedir permisos. Para sacarlos: «Guardar como» y «Guardar y copiar a Descargas». Para meterlos: «Abrir con JeraSim» desde el gestor de archivos, la carpeta Descargas/JeraSim o el cable USB. Lo que tengas en pantalla se conserva aunque cierres la app. También se abren esquemas .asc (se convierten a lista de conexiones), listas .cir y archivos de modelos .lib, que se añaden a la lista. Deshacer y Rehacer recorren los últimos cambios. En la versión web, «Guardar» descarga el archivo y «Abrir» deja elegir uno del dispositivo.",
     ),
 ];
 
@@ -704,6 +772,15 @@ impl eframe::App for App {
         }
         if let Some((name, bytes)) = self.platform.take_opened_file() {
             self.open_bytes(&name, &bytes);
+        }
+        if !ctx.egui_wants_keyboard_input() {
+            let (z, y) = ctx.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::Z), i.modifiers.command && i.key_pressed(egui::Key::Y)));
+            let shift = ctx.input(|i| i.modifiers.shift);
+            if z && !shift {
+                self.undo(true);
+            } else if y || (z && shift) {
+                self.undo(false);
+            }
         }
         if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) {
             self.save();
@@ -762,6 +839,7 @@ impl eframe::App for App {
             }
         }
         self.dialogs(&ctx, &pal);
+        self.track_changes(&ctx);
         // The message of the moment, at the bottom for a few seconds.
         let now = ctx.input(|i| i.time);
         if let Some((text, error, since)) = &mut self.toast {
