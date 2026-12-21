@@ -1,0 +1,65 @@
+name: Web
+
+# Builds the browser (WASM) version of JeraSim with trunk and publishes it to
+# GitHub Pages, so it opens in Safari on an iPhone or iPad (and any browser) with no
+# store and no install. The build job also verifies the app still compiles to WebAssembly.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build WASM
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+      - name: Build the browser app
+        working-directory: apps/jerasim
+        # --public-url matches the GitHub Pages project path (helionacon-ui.github.io/jerasim/).
+        # The workspace release profile strips symbols, which also drops the `target_features`
+        # section; without it wasm-opt can't tell bulk-memory is on and rejects memory.copy.
+        # Keeping symbols for this wasm build only (the Android APK profile is untouched) lets
+        # wasm-bindgen record the features and wasm-opt validate.
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: "false"
+        run: trunk build --release --public-url /jerasim/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/jerasim/dist
+
+  # Publishes the built app to GitHub Pages. Needs the repository's Pages source set to
+  # «GitHub Actions» (Settings > Pages); until then this job fails but the build above still runs.
+  deploy:
+    name: Deploy to Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

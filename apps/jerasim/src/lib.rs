@@ -50,7 +50,13 @@ pub trait Platform {
     fn read_download(&self, _name: &str) -> Result<Vec<u8>, String> {
         Err("no disponible".into())
     }
-    /// A file just handed to the app via «Abrir con»/«Compartir».
+    /// The browser: there is no folder, files come in through its file chooser (`pick_file`,
+    /// then `take_opened_file`) and go out as downloads (`export_to_downloads`).
+    fn can_pick_file(&self) -> bool {
+        false
+    }
+    fn pick_file(&self) {}
+    /// A file just handed to the app via «Abrir con»/«Compartir», or picked with `pick_file`.
     fn take_opened_file(&self) -> Option<(String, Vec<u8>)> {
         None
     }
@@ -188,7 +194,7 @@ impl App {
     /// Desktop preview only: JERASIM_SKIN (banco/trazo), JERASIM_EXAMPLE (part of a name),
     /// JERASIM_TAB (circuito/estados/karnaugh/analogico) and JERASIM_SUB (tabla/simular/diseño)
     /// open the app straight on a page, to look at it.
-    #[cfg(not(target_os = "android"))]
+    #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
     fn startup_env(&mut self) {
         let var = |k: &str| std::env::var(k).ok();
         match var("JERASIM_SKIN").as_deref() {
@@ -217,7 +223,7 @@ impl App {
             }
         }
     }
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_arch = "wasm32"))]
     fn startup_env(&mut self) {}
 
     fn say(&mut self, text: impl Into<String>, error: bool) {
@@ -261,13 +267,20 @@ impl App {
             Tab::Kmap => Tool::Kmap,
             _ => Tool::Circuit,
         };
-        let result = self.project.to_json().and_then(|text| self.store.write(name, &text));
+        let web = self.platform.can_pick_file();
+        let result = self.project.to_json().and_then(|text| {
+            if web {
+                let file = format!("{}.{}", files::clean_name(name), files::EXT);
+                self.platform.export_to_downloads(&file, text.as_bytes()).map(|_| format!("Descargado {file}"))
+            } else {
+                self.store.write(name, &text).map(|p| format!("Guardado en {}", self.store.display(&p)))
+            }
+        });
         match result {
-            Ok(p) => {
+            Ok(done) => {
                 self.file_name = files::clean_name(name);
                 self.clean = self.project.clone();
-                let shown = self.store.display(&p);
-                self.say(format!("Guardado en {shown}"), false);
+                self.say(done, false);
                 true
             }
             Err(e) => {
@@ -493,6 +506,18 @@ impl App {
                 centre(egui::Window::new("Abrir")).open(&mut open).show(ctx, |ui| {
                     ui.set_width(ui.available_width().min(380.0));
                     egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                        if self.platform.can_pick_file() {
+                            if ui.button("Elegir un archivo .jsim de este dispositivo").clicked() {
+                                self.platform.pick_file();
+                                keep = false;
+                            }
+                            ui.label(
+                                RichText::new("En la versión web los proyectos no se quedan en una carpeta: «Guardar» los descarga y aquí se vuelven a abrir. Lo que tengas en pantalla se conserva en este navegador.")
+                                    .color(pal.dim)
+                                    .small(),
+                            );
+                            return;
+                        }
                         ui.label(RichText::new("En la carpeta de JeraSim").strong());
                         let names = self.store.list();
                         if names.is_empty() {
@@ -552,16 +577,18 @@ impl App {
                     ui.label("Nombre del proyecto:");
                     let edit = ui.add(egui::TextEdit::singleline(&mut self.save_name).desired_width(260.0));
                     let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let exists = self.store.path(&self.save_name).is_file() && files::clean_name(&self.save_name) != self.file_name;
+                    let web = self.platform.can_pick_file();
+                    let exists = !web && self.store.path(&self.save_name).is_file() && files::clean_name(&self.save_name) != self.file_name;
                     if exists {
                         ui.colored_label(pal.error, "Ya hay un proyecto con ese nombre: se sustituirá.");
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("Guardar").clicked() || enter {
+                        if ui.button(if web { "Descargar" } else { "Guardar" }).clicked() || enter {
                             let name = self.save_name.clone();
                             keep = !self.save_as(&name);
                         }
-                        if self.platform.has_downloads()
+                        if !web
+                            && self.platform.has_downloads()
                             && ui
                                 .button("Guardar y copiar a Descargas")
                                 .on_hover_text("Para verlo desde cualquier gestor de archivos o enviarlo")
@@ -670,7 +697,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Archivos",
-        "Los proyectos (.jsim) se guardan en la carpeta propia de la app, sin pedir permisos. Para sacarlos: «Guardar como» y «Guardar y copiar a Descargas». Para meterlos: «Abrir con JeraSim» desde el gestor de archivos, la carpeta Descargas/JeraSim o el cable USB. Lo que tengas en pantalla se conserva aunque cierres la app.",
+        "En Android los proyectos (.jsim) se guardan en la carpeta propia de la app, sin pedir permisos. Para sacarlos: «Guardar como» y «Guardar y copiar a Descargas». Para meterlos: «Abrir con JeraSim» desde el gestor de archivos, la carpeta Descargas/JeraSim o el cable USB. Lo que tengas en pantalla se conserva aunque cierres la app. En la versión web, «Guardar» descarga el archivo y «Abrir» deja elegir uno del dispositivo.",
     ),
 ];
 

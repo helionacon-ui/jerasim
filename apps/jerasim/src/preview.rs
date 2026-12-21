@@ -1,10 +1,10 @@
 //! The Android UI in a desktop window, sized like a device:
 //! `cargo run -p jerasim --bin jerasim-preview -- --device a54` (or `tab`, or nothing).
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_arch = "wasm32"))]
 fn main() {}
 
-#[cfg(not(target_os = "android"))]
+#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 fn main() -> eframe::Result<()> {
     env_logger::init();
     let args: Vec<String> = std::env::args().collect();
@@ -26,17 +26,17 @@ fn main() -> eframe::Result<()> {
 
 /// On the desktop, a local folder stands in for the phone's Download/JeraSim so saving a copy
 /// and bringing files in can be tried out. Set JERASIM_DOWNLOADS to choose it.
-#[cfg(not(target_os = "android"))]
+#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 struct Downloads;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 fn downloads_dir() -> std::path::PathBuf {
     std::env::var_os("JERASIM_DOWNLOADS")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("jerasim-descargas").join("JeraSim"))
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 impl jerasim::Platform for Downloads {
     fn has_downloads(&self) -> bool {
         true

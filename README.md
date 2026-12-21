@@ -28,6 +28,10 @@ abrir `.asc` y `.cir`, importar modelos `.lib`/`.sub`, e instrumentos (oscilosco
 
 [JeraSim - Manual de uso (PDF)](docs/manual/JeraSim%20-%20Manual%20de%20uso.pdf). Se regenera con `python3 docs/manual/make_manual.py`; cada función nueva de la app se añade al manual en el mismo cambio.
 
+## Versión web
+
+<https://helionacon-ui.github.io/jerasim/> (la publica `.github/workflows/web.yml`; necesita Settings > Pages > Source: GitHub Actions). Usa la misma contraseña rotativa que JeraMath.
+
 ## Descargar
 
 Cada cambio en `main` compila el APK en GitHub Actions y lo deja en

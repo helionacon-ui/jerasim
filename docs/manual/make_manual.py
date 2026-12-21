@@ -121,6 +121,8 @@ H2("Instalar")
 steps(["En el móvil o la tablet abre <b>github.com/helionacon-ui/jerasim</b>, entra en <b>Releases</b> y luego en <b>ultima</b>.",
        "Descarga el archivo que acaba en <b>-android-aarch64.apk</b> y ábrelo.",
        "Si Android pregunta, permite instalar desde el navegador. Las versiones nuevas se instalan encima sin perder tus proyectos."])
+H2("Versión web (iPhone, iPad, PC)")
+P("La misma app funciona en el navegador, sin instalar nada: <b>helionacon-ui.github.io/jerasim</b>. Pide la misma contraseña que JeraMath y los Apuntes; si ya la metiste en cualquiera de ellos en ese navegador, entra directamente. En iPhone y iPad se puede añadir a la pantalla de inicio desde Compartir.")
 H2("Elegir la interfaz")
 P("Al arrancar, JeraSim pregunta con qué interfaz quieres trabajar. Las dos hacen lo mismo y abren los mismos archivos; solo cambia el aspecto y dónde están las cosas.")
 pic("elegir", "La primera pantalla. Marca «Recordar mi elección» para que no vuelva a preguntar.", 0.8)
@@ -216,6 +218,7 @@ table([["Quiero…", "Cómo"],
        ["Pasarlo a otro sitio", "<b>Guardar como</b> y <b>Guardar y copiar a Descargas</b>: queda en Descargas/JeraSim, visible desde cualquier gestor de archivos."],
        ["Abrir uno que me han pasado", "Tócalo en el gestor de archivos o en el correo y elige <b>Abrir con JeraSim</b> (o Compartir). También aparece en <b>Abrir</b> si está en Descargas/JeraSim."],
        ["Copiarlos por cable USB", "Carpeta Android/data/io.github.helionacon.jerasim/files/JeraSim de la tablet."]], [0.3, 0.7])
+P("<b>En la versión web</b> no hay carpeta: <b>Guardar</b> descarga el archivo .jsim y <b>Abrir</b> deja elegir uno del dispositivo. Lo que tengas en pantalla se conserva en ese navegador.")
 P("La app no pide ningún permiso de almacenamiento. Lo que tengas en pantalla se conserva aunque cierres la app sin guardar, y si abres otro proyecto con cambios pendientes, pregunta antes. Cada guardado se escribe entero o no se escribe: un corte a medias no estropea el archivo. Se abren bien los archivos venidos de Windows.", note)
 
 H1("6. Ejemplos incluidos")

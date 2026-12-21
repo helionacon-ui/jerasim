@@ -21,6 +21,11 @@ name = "jerasim"
 name = "jerasim-preview"
 path = "src/preview.rs"
 
+# The browser entry point (WASM); trunk builds this bin. A no-op on other targets.
+[[bin]]
+name = "jerasim-web"
+path = "src/web.rs"
+
 [dependencies]
 jerasim-engine = { workspace = true }
 egui = { workspace = true }
@@ -34,6 +39,19 @@ android_logger = "0.15"
 winit = { version = "0.30", default-features = false, features = ["android-native-activity", "rwh_06"] }
 jni = "0.21"
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))'.dependencies]
 eframe = { workspace = true, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
 env_logger = { version = "0.11", default-features = false, features = ["auto-color"] }
+
+# Web (WASM): the same app in the browser (Safari on iPhone/iPad, a PC…), built with trunk.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { workspace = true, features = ["default_fonts", "glow", "persistence"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Document", "Window", "Location", "HtmlCanvasElement", "HtmlElement", "Element", "Node",
+    "Blob", "Url", "HtmlAnchorElement", "HtmlInputElement",
+    "File", "FileList", "FileReader", "Event", "EventTarget", "console",
+] }
+console_error_panic_hook = "0.1"
