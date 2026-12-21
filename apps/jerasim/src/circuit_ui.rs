@@ -12,6 +12,8 @@ use jerasim_engine::{KmapDoc, Project, Tool};
 use std::hash::{Hash, Hasher};
 
 pub struct CircuitUi {
+    /// What to do with one of the project's blocks: (which, 0 open on the sheet, 1 delete).
+    block_act: Option<(usize, u8)>,
     view: View,
     sel: Vec<u32>,
     /// Touching parts adds them to the selection, and dragging the sheet draws a box around them.
@@ -37,6 +39,7 @@ pub struct CircuitUi {
 impl Default for CircuitUi {
     fn default() -> Self {
         CircuitUi {
+            block_act: None,
             view: View::default(),
             sel: Vec::new(),
             multi: false,
@@ -268,6 +271,21 @@ impl CircuitUi {
                                 self.sel = vec![c.add_block(b, pos)];
                                 self.picker_open = false;
                             }
+                        }
+                    });
+                    ui.menu_button("Gestionar", |ui| {
+                        for (i, b) in blocks.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.label(&b.name);
+                                if ui.button("Abrir en la hoja").on_hover_text("Cambia lo que hay en la hoja por el circuito del bloque, para verlo o retocarlo").clicked() {
+                                    self.block_act = Some((i, 0));
+                                    ui.close();
+                                }
+                                if ui.button("Borrar").clicked() {
+                                    self.block_act = Some((i, 1));
+                                    ui.close();
+                                }
+                            });
                         }
                     });
                 });
@@ -523,6 +541,18 @@ impl CircuitUi {
                 *env.say =
                     Some((format!("Guardado el bloque «{name}» ({} entradas, {} salidas): está en «Mis bloques»", ins.len(), outs.len()), false));
             }
+        }
+        match self.block_act.take() {
+            Some((i, 0)) if i < project.blocks.len() => {
+                project.circuit = project.blocks[i].circuit.clone();
+                self.reset();
+                *env.say = Some((format!("En la hoja está el circuito de «{}». Retócalo y pulsa «Guardar como bloque» para tener la versión nueva; «Deshacer» vuelve a lo de antes.", project.blocks[i].name), false));
+            }
+            Some((i, _)) if i < project.blocks.len() => {
+                let gone = project.blocks.remove(i);
+                *env.say = Some((format!("Borrado el bloque «{}» de la lista. Los que ya están puestos en un circuito siguen funcionando.", gone.name), false));
+            }
+            _ => {}
         }
         self.windows(ui.ctx(), project, env);
     }

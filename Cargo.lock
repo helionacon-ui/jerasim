@@ -1150,6 +1150,7 @@ dependencies = [
  "jni 0.21.1",
  "js-sys",
  "log",
+ "png",
  "serde",
  "serde_json",
  "wasm-bindgen",

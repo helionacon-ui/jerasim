@@ -34,6 +34,8 @@ pub struct AnalogUi {
     plot_view: PlotView,
     /// The oscilloscope whose screen is open.
     scope: Option<u32>,
+    /// A file to hand to the user (its name and content): the app saves it where it can.
+    pub export: Option<(String, Vec<u8>)>,
     pub fit: bool,
 }
 
@@ -52,6 +54,7 @@ impl Default for AnalogUi {
             picker_open: false,
             plot_view: PlotView::default(),
             scope: None,
+            export: None,
             fit: true,
         }
     }
@@ -221,6 +224,7 @@ impl AnalogUi {
                 }
                 let extras = !a.temp.trim().is_empty() || !a.step_part.trim().is_empty();
                 ui.menu_button(if extras { "Opciones ·" } else { "Opciones" }, |ui| {
+                    ui.set_max_width(300.0);
                     egui::Grid::new("an_options").num_columns(2).show(ui, |ui| {
                         ui.label("Temperatura (°C):");
                         ui.add(egui::TextEdit::singleline(&mut a.temp).hint_text("27").desired_width(70.0));
@@ -270,7 +274,10 @@ impl AnalogUi {
                         Some(Err(e)) => {
                             ui.colored_label(pal.error, format!("No se puede simular: {e}."));
                         }
-                        Some(Ok(out)) => results(ui, pal, out, &mut self.plot_view),
+                        Some(Ok(out)) => {
+                            let steps = (self.plot_view.steps && self.sub == Sub::Sheet && matches!(out, Output::Op { .. })).then(|| project.analog.steps());
+                            results(ui, pal, out, &mut self.plot_view, steps.as_ref().map(|s| s.as_deref()), &mut self.export);
+                        }
                         None => {}
                     }
                     if close {
@@ -345,7 +352,7 @@ impl AnalogUi {
                 if let Some(p) = s.part_mut(id) {
                     ui.label(RichText::new(p.kind.title()).strong());
                     if p.kind != PartKind::Ground {
-                        ui.add(egui::TextEdit::singleline(&mut p.label).desired_width(46.0));
+                        ui.add(egui::TextEdit::singleline(&mut p.label).desired_width(if p.kind == PartKind::Text { 260.0 } else { 46.0 }));
                     }
                     let names = p.kind.params();
                     p.params.resize(names.len(), String::new());
@@ -850,13 +857,28 @@ pub struct PlotView {
     track: Option<f64>,
     measures: bool,
     spectrum: bool,
+    /// Show the equations of the operating point.
+    steps: bool,
 }
 
 /// The operating point as a list; any other analysis as plots, one for each unit.
-fn results(ui: &mut egui::Ui, pal: &Palette, out: &Output, pv: &mut PlotView) {
+fn results(ui: &mut egui::Ui, pal: &Palette, out: &Output, pv: &mut PlotView, steps: Option<Option<&[String]>>, export: &mut Option<(String, Vec<u8>)>) {
     match out {
         Output::Op { lines, .. } => {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.toggle_value(&mut pv.steps, "Pasos del cálculo").on_hover_text("Las ecuaciones de nudos escritas, para comparar con las tuyas");
+                match steps {
+                    Some(Some(list)) => {
+                        for line in list {
+                            ui.add(egui::Label::new(RichText::new(line).monospace()).wrap_mode(egui::TextWrapMode::Wrap));
+                        }
+                        ui.separator();
+                    }
+                    Some(None) => {
+                        ui.label(RichText::new("Los pasos se escriben para circuitos de resistencias y fuentes de continua (también controladas), de hasta 8 incógnitas.").color(pal.dim));
+                    }
+                    None => {}
+                }
                 ui.horizontal_wrapped(|ui| {
                     for (name, value) in lines {
                         egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::symmetric(8, 4)).corner_radius(pal.rounding).show(ui, |ui| {
@@ -872,6 +894,20 @@ fn results(ui: &mut egui::Ui, pal: &Palette, out: &Output, pv: &mut PlotView) {
                 ui.toggle_value(&mut pv.measures, "Medidas");
                 if in_time {
                     ui.toggle_value(&mut pv.spectrum, "Espectro");
+                }
+                if ui.button("Exportar datos").on_hover_text("Los números de las gráficas, en un archivo .csv para una hoja de cálculo").clicked() {
+                    // One column for the horizontal axis and one for each signal; ; apart, as Spanish spreadsheets read it.
+                    let mut text = format!("{x_name} ({x_unit})");
+                    for t in traces.iter().chain(phase.iter()) {
+                        text.push_str(&format!(";{} ({})", t.name, t.unit));
+                    }
+                    for k in 0..x.len() {
+                        text.push_str(&format!("\n{}", format!("{:.6e}", x[k]).replace('.', ",")));
+                        for t in traces.iter().chain(phase.iter()) {
+                            text.push_str(&format!(";{}", format!("{:.6e}", t.y.get(k).copied().unwrap_or(f64::NAN)).replace('.', ",")));
+                        }
+                    }
+                    *export = Some(("datos.csv".into(), text.into_bytes()));
                 }
                 if pv.cursors.iter().any(Option::is_some) && ui.button("Quitar cursores").clicked() {
                     pv.cursors = [None, None];
@@ -1461,7 +1497,10 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
                 line(&[(46.0, 20.0), (60.0, 20.0)]);
             }
         }
-        K::FlipD | K::Counter4 | K::Timer555 => {
+        K::Text => {
+            painter.text(m(0.0, 10.0), Align2::LEFT_CENTER, &p.label, FontId::proportional(14.0 * z.max(0.75)), if selected { pal.accent } else { pal.text });
+        }
+        K::FlipD | K::FlipJk | K::Comparator | K::Adc4 | K::Dac4 | K::Counter4 | K::Timer555 => {
             let [w, h] = p.kind.size();
             let inset = if p.kind == K::Timer555 { 8.0 } else { 0.0 };
             case(10.0, inset, w - 10.0, h - inset);
@@ -1490,7 +1529,7 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
         painter.text(body.center_top() - Vec2::new(0.0, 4.0 + 14.0 * z.max(0.75)), Align2::CENTER_BOTTOM, r.more.join("   "), font.clone(), pal.ok);
     }
     // The name and the value, beside the part where they do not cover its pins.
-    if !matches!(p.kind, K::Ground | K::Label | K::Probe | K::ProbeDiff) {
+    if !matches!(p.kind, K::Ground | K::Label | K::Probe | K::ProbeDiff | K::Text) {
         let size = p.size();
         let body = Rect::from_min_size(to(o), Vec2::new(size[0], size[1]) * z);
         let summary = p.summary();
@@ -1506,6 +1545,10 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
                 | K::GateNor
                 | K::GateXor
                 | K::FlipD
+                | K::FlipJk
+                | K::Comparator
+                | K::Adc4
+                | K::Dac4
                 | K::Counter4
         ) || (matches!(p.kind, K::Resistor | K::Capacitor | K::Inductor | K::Diode | K::Led | K::Zener | K::Switch | K::Ammeter)
             && size[0] > size[1]);

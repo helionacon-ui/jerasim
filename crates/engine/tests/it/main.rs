@@ -1290,3 +1290,45 @@ fn the_engine_knows_temperature_parameters_and_current_controlled_sources() {
     amp.analysis.temp = "caliente".into();
     assert!(amp.run().unwrap_err().contains("temperatura"));
 }
+
+#[test]
+fn the_steps_of_a_nodal_analysis_and_the_newer_mixed_parts() {
+    // Two nodes, a voltage source and a current source: Va = 5.5 V, Vb = 3.75 V.
+    let steps = analog("Método de nudos").steps().unwrap();
+    assert!(steps.last().unwrap().contains("V(a) = 5.5 V") && steps.last().unwrap().contains("V(b) = 3.75 V"), "{steps:#?}");
+    // Node a: (1/1k + 1/2k + 1/1k)·Va − (1/1k)·Vb − (1/1k)·V1 = 0, written in mS and mA.
+    assert!(steps.iter().any(|l| l.starts_with("Nudo a:") && l.contains("2.5·V(a)") && l.contains("- V(b)")), "{steps:#?}");
+    // A circuit with a diode has no such page.
+    assert!(analog("Rectificador de media onda").steps().is_none());
+
+    // A/D then D/A: 3.3 V of 5 is 10 sixteenths (3.125 V); a JK with both inputs at 1 halves
+    // the clock; a comparator says which input is higher.
+    use jerasim_engine::schematic::{PartKind as K, Schematic};
+    let mut s = Schematic::default();
+    let (v, g, adc, dac, pr) = (s.add(K::Vdc, [0.0, 0.0]), s.add(K::Ground, [0.0, 0.0]), s.add(K::Adc4, [0.0, 0.0]), s.add(K::Dac4, [0.0, 0.0]), s.add(K::Probe, [0.0, 0.0]));
+    let (cmp, pr2, text) = (s.add(K::Comparator, [0.0, 0.0]), s.add(K::Probe, [0.0, 0.0]), s.add(K::Text, [0.0, 0.0]));
+    s.part_mut(v).unwrap().params = vec!["3.3".into()];
+    s.part_mut(pr).unwrap().label = "sal".into();
+    s.part_mut(pr2).unwrap().label = "mayor".into();
+    s.part_mut(text).unwrap().label = "Una nota no cambia nada".into();
+    for (a, b) in [((v, 0), (adc, 0)), ((v, 1), (g, 0)), ((dac, 4), (pr, 0)), ((cmp, 0), (v, 0)), ((cmp, 1), (dac, 4)), ((cmp, 2), (pr2, 0))] {
+        s.connect(a, b);
+    }
+    for k in 0..4 {
+        s.connect((adc, 1 + k), (dac, k));
+    }
+    let Output::Op { lines, .. } = s.run().unwrap() else { panic!() };
+    let value = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1.clone();
+    assert_eq!((value("V(sal)"), value("V(mayor)")), ("3.125 V".to_string(), "5 V".to_string()));
+    let mut s = Schematic::default();
+    let (clk, one, g, jk, pr) = (s.add(K::Vpulse, [0.0, 0.0]), s.add(K::Vdc, [0.0, 0.0]), s.add(K::Ground, [0.0, 0.0]), s.add(K::FlipJk, [0.0, 0.0]), s.add(K::Probe, [0.0, 0.0]));
+    s.part_mut(pr).unwrap().label = "q".into();
+    for (a, b) in [((clk, 0), (jk, 2)), ((one, 0), (jk, 0)), ((one, 0), (jk, 1)), ((clk, 1), (g, 0)), ((one, 1), (g, 0)), ((jk, 3), (pr, 0))] {
+        s.connect(a, b);
+    }
+    s.analysis.kind = AnKind::Tran;
+    s.analysis.stop = "8m".into();
+    let out = s.run().unwrap();
+    let (x, y) = trace(&out, "V(q)");
+    assert!((jerasim_engine::analog::measure(x, y).unwrap().freq.unwrap() - 500.0).abs() < 5.0);
+}

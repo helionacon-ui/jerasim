@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 0.9 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 0.10 · digital y analógica")
 
 
 def page(c, doc):
@@ -187,6 +187,7 @@ steps(["Monta el circuito y pon nombre a sus interruptores (serán las <b>entrad
        "Pulsa <b>Guardar como bloque</b>. Un aviso dice cuántas entradas y salidas tiene.",
        "En Componentes aparece la familia <b>Mis bloques</b>. Añádelo las veces que quieras: es una caja con los nombres de sus terminales.",
        "Borra o cambia el circuito de la hoja y monta el nuevo con tus bloques. Cada bloque que pones lleva su copia del circuito, así que cambiar luego el original no cambia los que ya están puestos."])
+P("En «Mis bloques», <b>Gestionar</b> deja abrir el circuito de un bloque en la hoja (para verlo o retocarlo y volver a guardarlo) o borrarlo de la lista.")
 P("Un bloque puede tener biestables y reloj dentro (cada copia recuerda su estado) y puede llevar otros bloques dentro, hasta seis niveles. Los bloques se guardan con el proyecto .jsim.", note)
 H2("Memorias")
 pic("memoria", "Una ROM con la tabla de cuadrados: la dirección 3 da 9 en el display.", 0.8)
@@ -279,6 +280,12 @@ H2("Multímetro y vatímetro")
 pic("an_vatimetro", "230 V eficaces sobre 100 Ω en serie con una bobina de 100 Ω de reactancia: 264,5 W, 374 VA y factor de potencia 0,707. El multímetro, en V alterna, mide la bobina.", 0.9)
 P("En <b>Punto de trabajo</b> leen el valor de continua. En <b>Transitorio</b> leen la <b>segunda mitad</b> de lo simulado, para dejar pasar el arranque, y en periodos enteros si la señal se repite: «continua» es la media y «alterna» el valor eficaz de lo que queda al quitarla. Simula por tanto varios periodos (en el ejemplo, 200 ms para 50 Hz). En Frecuencia y Barrido no dan lectura.")
 P("El modo <b>Ohmios</b> inyecta 1 mA y mide la tensión que aparece: úsalo con el circuito sin fuentes, como un óhmetro de verdad. En una red con diodos o transistores el resultado depende de esa corriente de prueba.", note)
+H2("Pasos del cálculo")
+pic("an_pasos", "El método de nudos escrito: una ecuación por nudo, la de la fuente y la solución.", 0.9)
+P("En el resultado de <b>Punto de trabajo</b>, el botón <b>Pasos del cálculo</b> escribe el sistema de ecuaciones que resuelve la app, para compararlo con el tuyo: una línea por nudo (suma de conductancias propias por su tensión, menos las compartidas por las de los nudos vecinos, igual a la corriente que entra), una línea por cada fuente de tensión y la solución. Las conductancias van en mS y las corrientes en mA.")
+P("Solo se escriben para circuitos de resistencias y fuentes de continua (también las controladas), de hasta 8 incógnitas. Pon nombre a los nudos con sondas o etiquetas para que las ecuaciones se lean bien.", note)
+H2("Texto en la hoja")
+P("La pieza <b>Texto</b> (familia Básicos) es una nota: selecciónala y escribe en su casilla. No tiene terminales ni cambia el circuito. Sirve para poner el enunciado, un título o el resultado esperado junto al esquema.")
 H2("Opciones: temperatura y paramétrico")
 pic("an_parametrico", "El mismo filtro RC con tres condensadores (100 n, 220 n y 470 n): una curva por valor.", 0.85)
 P("El botón <b>Opciones</b> de la barra (lleva un punto cuando hay algo puesto) tiene dos cosas:")
@@ -292,6 +299,10 @@ table([["Pieza", "Terminales", "Qué hace"],
        ["Puertas NOT, AND, OR, NAND, NOR, XOR", "A, B y la salida Y", "La entrada vale 1 por encima de la mitad de la tensión del 1."],
        ["Inversor con histéresis", "A y la salida Y", "Baja la salida cuando la entrada pasa de 2/3 y la sube cuando baja de 1/3. Con una R y un C hace un oscilador."],
        ["Biestable D", "D, CLK, Q y Q'", "Guarda D en el flanco de subida del reloj. Empieza en 0."],
+       ["Biestable JK", "J, K, CLK, Q y Q'", "En el flanco de subida: J pone a 1, K pone a 0, los dos a 1 cambian el estado."],
+       ["Comparador (salida digital)", "+, − y la salida Y", "Da 1 mientras la entrada + está por encima de la −."],
+       ["Conversor A/D de 4 bits", "ENT y D0 a D3", "Los bits dicen cuántos dieciseisavos del fondo de escala vale la entrada (D0 es el de menos peso). No espera a un reloj: sigue a la entrada."],
+       ["Conversor D/A de 4 bits", "D0 a D3 y SAL", "La salida vale tantos dieciseisavos del fondo de escala como diga el número de entrada."],
        ["Contador de 4 bits", "CLK, RST, Q0 a Q3", "Cuenta los flancos de subida; RST a 1 lo pone a 0 al momento."],
        ["Temporizador 555", "VCC, GND, TRIG, THR, DIS, OUT, CTRL", "TRIG por debajo de 1/3 de VCC: salida a VCC. THR por encima de 2/3: salida a GND y DIS a GND. Lleva dentro su divisor de tres resistencias de 5 k; CTRL es el punto de 2/3."]], [0.27, 0.25, 0.48])
 pic("an_escalera", "De digital a analógico: un contador y una red R-2R dan una escalera de 5/16 V por flanco.", 0.9)
@@ -356,6 +367,10 @@ table([["Quiero…", "Cómo"],
 P("<b>En la versión web</b> no hay carpeta: <b>Guardar</b> descarga el archivo .jsim y <b>Abrir</b> deja elegir uno del dispositivo. Lo que tengas en pantalla se conserva en ese navegador.")
 P("La app no pide ningún permiso de almacenamiento. Lo que tengas en pantalla se conserva aunque cierres la app sin guardar, y si abres otro proyecto con cambios pendientes, pregunta antes. Cada guardado se escribe entero o no se escribe: un corte a medias no estropea el archivo. Se abren bien los archivos venidos de Windows.", note)
 
+H2("Sacar imágenes y datos")
+steps(["<b>Exportar imagen</b> (barra de arriba; en el móvil, dentro de Archivo) guarda lo que hay en pantalla como PNG: el esquema, las gráficas, un mapa de Karnaugh… Prepara la pantalla como la quieras antes de pulsarlo.",
+       "<b>Exportar datos</b> (junto a las gráficas) guarda los números de todas las curvas en un archivo .csv, con punto y coma entre columnas y coma decimal, para abrirlo en una hoja de cálculo.",
+       "En Android van a Descargas/JeraSim; en la versión web se descargan; llevan el nombre del proyecto y un número."])
 H1("7. Ejemplos por asignatura")
 P("Los ejemplos siguen los temas de los Apuntes. En <b>Ejemplos</b> salen agrupados por asignatura y tema; junto a cada tema, <b>Guía</b> abre su página (pide la contraseña de los Apuntes). Todos se simulan tal cual se abren, y sus resultados están comprobados con el cálculo a mano.")
 import re as _re
@@ -378,8 +393,8 @@ for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, 
           "Los modelos son los sencillos de clase: diodo exponencial con ruptura, bipolar de Ebers-Moll, MOSFET cuadrático y operacional con ganancia, saturación y un polo. De un .model de fabricante solo se usan los parámetros que esos modelos tienen; capacidades internas, tiempos de conmutación y temperatura se ignoran. Un .subckt funciona si por dentro usa las piezas admitidas.",
           "Las capacidades internas son de valor fijo (no cambian con la tensión) y no hay tiempos de almacenamiento ni efectos de segunda orden. No hay líneas de transmisión ni análisis de ruido. De .step solo se admite la forma «param NOMBRE list …»; en las expresiones entre llaves no hay funciones (sqrt, exp…).",
           "La mezcla de digital y analógico se hace con las piezas de «Digital (mixto)» de la hoja analógica. Los circuitos de la pestaña Circuito (con sus buses, memorias y bloques propios) no se pueden llevar a la hoja analógica, ni al revés. Las piezas digitales mixtas no tienen retardos ni corrientes de fabricante, y no existen en las listas de conexiones.",
-          "Los buses son de 4 u 8 bits (no de un ancho cualquiera). Un bloque propio no se puede abrir para editarlo desde la hoja donde está puesto, ni pasar de un proyecto a otro: se vuelve a guardar desde su circuito. No hay texto libre en la hoja.",
-          "El osciloscopio tiene dos canales referidos a tierra (para una tensión entre dos puntos, usa la sonda diferencial) y enseña lo ya simulado: no corre en vivo. No hay analizador lógico, generador de palabras ni analizador de espectro como aparatos (el espectro está en las gráficas)."]:
+          "Los buses son de 4 u 8 bits (no de un ancho cualquiera). Retocar un bloque crea una versión nueva: los que ya están puestos no cambian, y no se pasan de un proyecto a otro. El texto libre está en la hoja analógica, no en la digital.",
+          "El osciloscopio tiene dos canales referidos a tierra (para una tensión entre dos puntos, usa la sonda diferencial) y enseña lo ya simulado: no corre en vivo. No hay analizador lógico ni generador de palabras como aparatos (el cronograma y una ROM con un contador hacen ese papel). No hay tiristores, triacs, relés ni reguladores integrados."]:
     story.append(Paragraph(t, step, bulletText="•"))
 
 doc = Doc(os.path.join(HERE, "JeraSim - Manual de uso.pdf"), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=20 * mm, bottomMargin=17 * mm, title="JeraSim - Manual de uso", author="JeraSim")

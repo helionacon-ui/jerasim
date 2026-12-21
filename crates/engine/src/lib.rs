@@ -472,6 +472,7 @@ const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
     ("Contador módulo 4", "Electrónica digital", "Electr-nica-digital", "tema-10-11.html", "T10 Circuitos secuenciales síncronos"),
     ("Sistema de segundo orden", "Regulación automática", "Regulaci-n-autom-tica", "tema-05.html", "T5 Análisis temporal: primer y segundo orden"),
     ("Red de adelanto de fase", "Regulación automática", "Regulaci-n-autom-tica", "tema-09.html", "T9 Compensadores de adelanto y atraso"),
+    ("Cuantización", "Control por computador", "Control-por-computador-GIEIA", "tema-3.html", "T3 Muestreo y Fourier"),
 ];
 
 /// The guide an example follows, by its name.

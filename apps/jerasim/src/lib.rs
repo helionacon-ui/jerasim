@@ -145,6 +145,9 @@ pub struct App {
     keyboard_shown: bool,
     styled_for: Option<(Skin, bool)>,
     touch: bool,
+    /// A picture of the screen that was asked for, when it arrives.
+    shot: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>>,
+    exports: u32,
 }
 
 fn insets(rect: [i32; 4], screen_px: [f32; 2], ppp: f32) -> [f32; 4] {
@@ -201,6 +204,8 @@ impl App {
             keyboard_shown: false,
             styled_for: None,
             touch: cfg!(target_os = "android"),
+            shot: Default::default(),
+            exports: 0,
         };
         app.startup_env();
         app.seen = app.project.clone();
@@ -244,6 +249,24 @@ impl App {
     }
     #[cfg(any(target_os = "android", target_arch = "wasm32"))]
     fn startup_env(&mut self) {}
+
+    /// Hands a file to the user: to Download/JeraSim on Android, as a download in the browser,
+    /// and beside the projects elsewhere.
+    fn save_bytes(&mut self, kind: &str, bytes: &[u8]) {
+        self.exports += 1;
+        let base = if self.file_name.is_empty() { "JeraSim".to_string() } else { files::clean_name(&self.file_name) };
+        let (stem, ext) = kind.rsplit_once('.').unwrap_or((kind, "dat"));
+        let file = format!("{base} {stem} {}.{ext}", self.exports);
+        let result = if self.platform.has_downloads() || self.platform.can_pick_file() {
+            self.platform.export_to_downloads(&file, bytes).map(|_| if self.platform.can_pick_file() { format!("Descargado {file}") } else { format!("Guardado en Descargas/JeraSim/{file}") })
+        } else {
+            self.store.write_raw(&file, bytes).map(|p| format!("Guardado en {}", self.store.display(&p)))
+        };
+        match result {
+            Ok(done) => self.say(done, false),
+            Err(e) => self.say(format!("No se pudo guardar {file}: {e}"), true),
+        }
+    }
 
     fn say(&mut self, text: impl Into<String>, error: bool) {
         self.toast = Some((text.into(), error, -1.0));
@@ -399,7 +422,7 @@ impl App {
             ui.separator();
             let narrow = ui.ctx().content_rect().width() < 700.0;
             let mut act = None;
-            let items = ["Nuevo", "Abrir", "Guardar", "Guardar como", "Ejemplos"];
+            let items = ["Nuevo", "Abrir", "Guardar", "Guardar como", "Ejemplos", "Exportar imagen"];
             if narrow {
                 ui.menu_button("Archivo", |ui| {
                     for (k, name) in items.iter().enumerate() {
@@ -425,6 +448,16 @@ impl App {
                     self.dialog = Some(Dialog::SaveAs);
                 }
                 Some(4) => self.dialog = Some(Dialog::Examples),
+                Some(5) => {
+                    // The next frame, as it is painted, comes back as a picture.
+                    let (slot, ctx) = (self.shot.clone(), ui.ctx().clone());
+                    ui.ctx().request_screenshot(move |image| {
+                        if let Ok(mut s) = slot.lock() {
+                            *s = Some(image);
+                        }
+                        ctx.request_repaint();
+                    });
+                }
                 _ => {}
             }
             if ui.add_enabled(!self.past.is_empty(), egui::Button::new("Deshacer")).clicked() {
@@ -797,6 +830,10 @@ const HELP: &[(&str, &str)] = &[
         "En la hoja analógica, la familia «Digital (mixto)» tiene puertas, un inversor con histéresis, un biestable D, un contador de 4 bits y el temporizador 555. Leen tensiones: una entrada vale 1 por encima de la mitad de la «Tensión del 1», y la salida da 0 V o esa tensión. Se cablean con resistencias y condensadores como cualquier pieza; mira los ejemplos del 555 y del contador con la escalera R-2R.",
     ),
     (
+        "Estudiar y entregar",
+        "En Punto de trabajo, «Pasos del cálculo» escribe las ecuaciones de nudos y su solución (circuitos de resistencias y fuentes de continua). «Opciones» tiene la temperatura y el análisis paramétrico: una pieza y varios valores, una curva por valor. La pieza «Texto» es una nota en la hoja. «Exportar imagen» guarda la pantalla como PNG y «Exportar datos» las curvas como CSV.",
+    ),
+    (
         "Ejemplos",
         "Los ejemplos van por asignatura y por tema, en el orden de los Apuntes: Análisis de circuitos, Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación electrónica, Electrónica digital y Regulación automática. Junto a cada tema, «Guía» abre su página (pide la contraseña de los Apuntes).",
     ),
@@ -848,6 +885,22 @@ impl eframe::App for App {
             self.chooser(ui, inner);
             return;
         };
+        let shot = self.shot.lock().ok().and_then(|mut s| s.take());
+        if let Some(image) = shot {
+            let mut bytes = Vec::new();
+            let mut encoder = png::Encoder::new(&mut bytes, image.size[0] as u32, image.size[1] as u32);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let raw: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+            let done = encoder.write_header().and_then(|mut w| w.write_image_data(&raw).and_then(|()| w.finish()));
+            match done {
+                Ok(()) => self.save_bytes("captura.png", &bytes),
+                Err(e) => self.say(format!("No se pudo hacer la imagen: {e}"), true),
+            }
+        }
+        if let Some((name, bytes)) = self.analog.export.take() {
+            self.save_bytes(&name, &bytes);
+        }
         let pal = skin.palette();
         let wide = inner.width() >= 900.0;
         let mut say = None;

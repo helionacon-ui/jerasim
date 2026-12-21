@@ -60,6 +60,12 @@ pub enum PartKind {
     FlipD,
     Counter4,
     Timer555,
+    FlipJk,
+    Comparator,
+    Adc4,
+    Dac4,
+    /// A note on the sheet: its name is the text. It has no pins.
+    Text,
 }
 
 /// A pin of a part: where it is on the part (in sheet units, before turning it) and the way a
@@ -77,6 +83,7 @@ impl PartKind {
             &[
                 PartKind::Ground,
                 PartKind::Label,
+                PartKind::Text,
                 PartKind::Resistor,
                 PartKind::Capacitor,
                 PartKind::Inductor,
@@ -102,7 +109,11 @@ impl PartKind {
                 PartKind::GateXor,
                 PartKind::Schmitt,
                 PartKind::FlipD,
+                PartKind::FlipJk,
                 PartKind::Counter4,
+                PartKind::Comparator,
+                PartKind::Adc4,
+                PartKind::Dac4,
                 PartKind::Timer555,
             ],
         ),
@@ -166,6 +177,11 @@ impl PartKind {
             PartKind::FlipD => "Biestable D",
             PartKind::Counter4 => "Contador de 4 bits",
             PartKind::Timer555 => "Temporizador 555",
+            PartKind::FlipJk => "Biestable JK",
+            PartKind::Comparator => "Comparador (salida digital)",
+            PartKind::Adc4 => "Conversor A/D de 4 bits",
+            PartKind::Dac4 => "Conversor D/A de 4 bits",
+            PartKind::Text => "Texto",
         }
     }
 
@@ -196,6 +212,7 @@ impl PartKind {
             PartKind::BodeMeter => "AB",
             PartKind::Wattmeter => "W",
             PartKind::Cccs => "F",
+            PartKind::Text => "Texto ",
             PartKind::Ccvs => "H",
             _ => "U",
         }
@@ -227,7 +244,11 @@ impl PartKind {
             | PartKind::GateXor
             | PartKind::Schmitt
             | PartKind::FlipD
+            | PartKind::FlipJk
+            | PartKind::Comparator
             | PartKind::Counter4 => &[("Tensión del 1 (V)", "5")],
+            PartKind::Adc4 | PartKind::Dac4 => &[("Fondo de escala (V)", "5")],
+            PartKind::Text => &[],
             PartKind::Multimeter => &[("Modo (1 V continua, 2 V alterna, 3 A continua, 4 A alterna, 5 ohmios)", "1")],
             PartKind::Scope => &[
                 ("Tiempo por división (s, 0 = automático)", "0"),
@@ -283,7 +304,10 @@ impl PartKind {
             PartKind::Scope | PartKind::BodeMeter | PartKind::Wattmeter => [80.0, 60.0],
             PartKind::GateNot | PartKind::Schmitt => [60.0, 20.0],
             PartKind::GateAnd | PartKind::GateOr | PartKind::GateNand | PartKind::GateNor | PartKind::GateXor => [60.0, 40.0],
-            PartKind::FlipD => [60.0, 60.0],
+            PartKind::FlipD | PartKind::Comparator => [60.0, 60.0],
+            PartKind::FlipJk => [60.0, 80.0],
+            PartKind::Adc4 | PartKind::Dac4 => [80.0, 130.0],
+            PartKind::Text => [120.0, 20.0],
             PartKind::Counter4 => [80.0, 130.0],
             PartKind::Timer555 => [100.0, 120.0],
         }
@@ -316,6 +340,11 @@ impl PartKind {
                 vec![p("A", 0.0, 10.0, 1), p("B", 0.0, 30.0, 1), p("Y", 60.0, 20.0, 0)]
             }
             PartKind::FlipD => vec![p("D", 0.0, 10.0, 1), p("CLK", 0.0, 50.0, 1), p("Q", 60.0, 10.0, 0), p("Q'", 60.0, 50.0, 0)],
+            PartKind::FlipJk => vec![p("J", 0.0, 10.0, 1), p("K", 0.0, 70.0, 1), p("CLK", 0.0, 40.0, 1), p("Q", 60.0, 10.0, 0), p("Q'", 60.0, 70.0, 0)],
+            PartKind::Comparator => vec![p("+", 0.0, 10.0, 1), p("-", 0.0, 50.0, 1), p("Y", 60.0, 30.0, 0)],
+            PartKind::Adc4 => vec![p("ENT", 0.0, 20.0, 1), p("D0", 80.0, 20.0, 0), p("D1", 80.0, 50.0, 0), p("D2", 80.0, 80.0, 0), p("D3", 80.0, 110.0, 0)],
+            PartKind::Dac4 => vec![p("D0", 0.0, 20.0, 1), p("D1", 0.0, 50.0, 1), p("D2", 0.0, 80.0, 1), p("D3", 0.0, 110.0, 1), p("SAL", 80.0, 20.0, 0)],
+            PartKind::Text => Vec::new(),
             PartKind::Counter4 => vec![
                 p("CLK", 0.0, 20.0, 1),
                 p("RST", 0.0, 110.0, 1),
@@ -532,7 +561,9 @@ pub struct Built {
 impl Schematic {
     pub fn add(&mut self, kind: PartKind, pos: [f32; 2]) -> u32 {
         self.next_id = self.next_id.max(self.parts.iter().map(|p| p.id).max().unwrap_or(0)) + 1;
-        let label = if kind == PartKind::Ground {
+        let label = if kind == PartKind::Text {
+            "Texto".to_string()
+        } else if kind == PartKind::Ground {
             String::new()
         } else {
             (1..).map(|i| format!("{}{i}", kind.prefix())).find(|l| !self.parts.iter().any(|p| p.label == *l)).unwrap_or_default()
@@ -673,7 +704,7 @@ impl Schematic {
             let v = |i: usize| p.value(i);
             let positive = |i: usize| v(i).and_then(|x| if x > 0.0 { Ok(x) } else { Err(format!("{}: el valor debe ser mayor que cero", p.label)) });
             let elem = match p.kind {
-                PartKind::Ground => continue,
+                PartKind::Ground | PartKind::Text => continue,
                 PartKind::Probe => {
                     probes.push((p.label.clone(), n(0), 0));
                     if n(0) != 0 {
@@ -798,8 +829,16 @@ impl Schematic {
                 | PartKind::GateXor
                 | PartKind::Schmitt
                 | PartKind::FlipD
+                | PartKind::FlipJk
+                | PartKind::Comparator
+                | PartKind::Adc4
+                | PartKind::Dac4
                 | PartKind::Counter4 => {
                     let (kind, ins, outs) = match p.kind {
+                        PartKind::FlipJk => (Logic::FlipJk, 3, 2),
+                        PartKind::Comparator => (Logic::Compare, 2, 1),
+                        PartKind::Adc4 => (Logic::Adc, 1, 4),
+                        PartKind::Dac4 => (Logic::Dac, 4, 1),
                         PartKind::GateNot => (Logic::Not, 1, 1),
                         PartKind::Schmitt => (Logic::Schmitt, 1, 1),
                         PartKind::GateAnd => (Logic::And, 2, 1),
@@ -1066,6 +1105,49 @@ fn settled<'a>(x: &'a [f64], y: &'a [f64]) -> (&'a [f64], &'a [f64]) {
             (&x[..to], &y[..to])
         }
         _ => (x, y),
+    }
+}
+
+impl Schematic {
+    /// The equations of the operating point written out, for a circuit of resistors and DC
+    /// sources: each line of the system and then the solution. None for any other circuit.
+    pub fn steps(&self) -> Option<Vec<String>> {
+        let b = self.build().ok()?;
+        let (rows, rhs, names) = b.net.equations(&b.node_names)?;
+        if names.is_empty() || names.len() > 8 {
+            return None;
+        }
+        let x = b.net.op().ok()?;
+        let nodes = b.net.nodes - 1;
+        let num = |v: f64| {
+            let t = format!("{v:.4}");
+            let t = t.trim_end_matches('0').trim_end_matches('.').to_string();
+            if t == "-0" { "0".to_string() } else { t }
+        };
+        let mut out = vec![format!(
+            "Incógnitas: {}. Conductancias en mS y corrientes en mA; la corriente de una fuente de tensión es la que entra por su +.",
+            names.join(", ")
+        )];
+        for (r, row) in rows.iter().enumerate() {
+            // Node rows are currents (shown in mA with conductances in mS); source rows are volts.
+            let node_row = r < nodes;
+            let mut terms = Vec::new();
+            for (c, v) in row.iter().enumerate() {
+                if *v == 0.0 {
+                    continue;
+                }
+                let k = if node_row && c < nodes { v * 1e3 } else { *v };
+                let sign = if k < 0.0 { "-" } else if terms.is_empty() { "" } else { "+" };
+                let coef = if (k.abs() - 1.0).abs() < 1e-12 { String::new() } else { format!("{}·", num(k.abs())) };
+                terms.push(format!("{sign} {coef}{}", names[c]).trim().to_string());
+            }
+            let right = if node_row { format!("{} mA", num(rhs[r] * 1e3)) } else { format!("{} V", num(rhs[r])) };
+            let what = if node_row { format!("Nudo {}", names[r].trim_start_matches("V(").trim_end_matches(')')) } else { format!("Fuente {}", names[r].trim_start_matches("I(").trim_end_matches(')')) };
+            out.push(format!("{what}:  {} = {right}", terms.join(" ")));
+        }
+        let solved: Vec<String> = names.iter().enumerate().map(|(k, n)| format!("{n} = {}", format_value(x[k], if k < nodes { "V" } else { "A" }))).collect();
+        out.push(format!("Solución: {}", solved.join(",  ")));
+        Some(out)
     }
 }
 
@@ -1394,6 +1476,24 @@ impl Draw {
 fn more_examples() -> Vec<(&'static str, Schematic)> {
     use PartKind as K;
     let mut out = Vec::new();
+
+    // Quantising: a sine through a 4-bit A/D and back through a D/A comes out in steps of 5/16 V.
+    let mut d = Draw::new();
+    let v = d.part(K::Vsine, 40.0, 110.0, 0, &["2", "100", "2.5"]);
+    let adc = d.part(K::Adc4, 150.0, 40.0, 0, &["5"]);
+    let dac = d.part(K::Dac4, 300.0, 40.0, 0, &["5"]);
+    d.wire((v, 0), (adc, 0));
+    for k in 0..4u8 {
+        d.wire((adc, 1 + k), (dac, k));
+    }
+    d.ground(60.0, 220.0, &[(v, 1)]);
+    d.probe("ent", 90.0, 20.0, (v, 0));
+    d.probe("sal", 430.0, 50.0, (dac, 4));
+    let note = d.part(K::Text, 150.0, 200.0, 0, &[]);
+    if let Some(p) = d.0.part_mut(note) {
+        p.label = "16 niveles: escalones de 5/16 V".into();
+    }
+    out.push(("Cuantización: conversor A/D seguido de D/A", d.done(AnKind::Tran, |a| a.stop = "20m".into())));
 
     // Parametric: the same RC with three capacitors, the three answers together.
     let mut d = Draw::new();

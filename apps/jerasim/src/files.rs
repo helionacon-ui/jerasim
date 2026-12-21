@@ -68,6 +68,14 @@ impl Store {
         Ok(jerasim_engine::decode_text(&bytes))
     }
 
+    /// Writes a file that is not a project (a picture, a table) beside the projects.
+    pub fn write_raw(&self, file: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+        let p = self.root.join(file);
+        fs::create_dir_all(&self.root).map_err(|e| format!("no se pudo crear la carpeta: {e}"))?;
+        fs::write(&p, bytes).map_err(|e| format!("no se pudo guardar {}: {e}", self.display(&p)))?;
+        Ok(p)
+    }
+
     /// Writes through a temporary file, so a save cut short never leaves half a project.
     pub fn write(&self, name: &str, text: &str) -> Result<PathBuf, String> {
         let p = self.path(name);

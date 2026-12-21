@@ -171,6 +171,15 @@ pub enum Logic {
     FlipD,
     /// Inputs CLK and RST (at 1 it clears at once); outputs Q0 to Q3.
     Counter,
+    /// Inputs J, K and CLK; outputs Q and Q'.
+    FlipJk,
+    /// Inputs + and -; the output is 1 while + is above -.
+    Compare,
+    /// Input: a voltage. Outputs: the four bits (the lowest first) of how many sixteenths of
+    /// `vh` it is.
+    Adc,
+    /// Inputs: four bits, the lowest first. Output: that many sixteenths of `vh`.
+    Dac,
     /// The classic timer. Inputs TRIG, THR, CTRL, GND and VCC; outputs OUT and DIS. Below half
     /// of CTRL at TRIG the output goes to VCC; above CTRL at THR it goes to GND and DIS with it.
     Timer,
@@ -209,6 +218,21 @@ impl Logic {
                     state
                 }
             }
+            Logic::FlipJk => {
+                if !edge(2) {
+                    state
+                } else {
+                    match (before(ins[0]) > th, before(ins[1]) > th) {
+                        (true, true) => state ^ 1,
+                        (true, false) => 1,
+                        (false, true) => 0,
+                        (false, false) => state,
+                    }
+                }
+            }
+            Logic::Compare => u32::from(now(ins[0]) > now(ins[1])),
+            Logic::Adc => ((now(ins[0]) / vh * 16.0).floor().clamp(0.0, 15.0)) as u32,
+            Logic::Dac => (0..4).map(|k| u32::from(hi(k)) << k).sum(),
             Logic::Counter => {
                 if hi(1) {
                     0
@@ -230,18 +254,20 @@ impl Logic {
             }
         }
     }
-    /// Whether output `j` is at 1 in a state.
-    fn out(self, state: u32, j: usize) -> bool {
+    /// The level of output `j` in a state: 0, 1, or a part of 1 for an analog output.
+    fn out(self, state: u32, j: usize) -> f64 {
+        let bit = |on: bool| if on { 1.0 } else { 0.0 };
         match self {
-            Logic::FlipD => (state & 1 == 1) == (j == 0),
-            Logic::Counter => state >> j & 1 == 1,
-            _ => state & 1 == 1,
+            Logic::FlipD | Logic::FlipJk => bit((state & 1 == 1) == (j == 0)),
+            Logic::Counter | Logic::Adc => bit(state >> j & 1 == 1),
+            Logic::Dac => state as f64 / 16.0,
+            _ => bit(state & 1 == 1),
         }
     }
     fn outputs(self) -> usize {
         match self {
-            Logic::FlipD => 2,
-            Logic::Counter => 4,
+            Logic::FlipD | Logic::FlipJk => 2,
+            Logic::Counter | Logic::Adc => 4,
             _ => 1,
         }
     }
@@ -680,10 +706,8 @@ impl Netlist {
                     } else {
                         for (j, out) in outs.iter().take(kind.outputs()).enumerate() {
                             s.add(ix(*out), ix(*out), 1.0 / ROUT);
-                            if kind.out(state, j) {
-                                let scale = if let Mode::Dc { scale } = mode { scale } else { 1.0 };
-                                s.rhs(ix(*out), vh * scale / ROUT);
-                            }
+                            let scale = if let Mode::Dc { scale } = mode { scale } else { 1.0 };
+                            s.rhs(ix(*out), kind.out(state, j) * vh * scale / ROUT);
                         }
                     }
                 }
@@ -717,6 +741,28 @@ impl Netlist {
             }
         }
         v
+    }
+
+    /// The equations of a circuit of resistors and DC sources, as they are written by hand:
+    /// the matrix, the right-hand side and the name of each unknown (node voltages, then the
+    /// current of each voltage source). None when the circuit has anything else.
+    pub fn equations(&self, node_names: &[String]) -> Option<(Vec<Vec<f64>>, Vec<f64>, Vec<String>)> {
+        if !self.elems.iter().all(|(_, e)| matches!(e, Elem::R { .. } | Elem::V { .. } | Elem::I { .. } | Elem::E { .. } | Elem::G { .. } | Elem::F { .. } | Elem::H { .. })) {
+            return None;
+        }
+        let (branches, size) = self.layout();
+        let sys = self.build(&vec![0.0; size], Mode::Dc { scale: 1.0 }, None, &[]);
+        let mut names: Vec<String> = (1..self.nodes).map(|i| format!("V({})", node_names.get(i).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| format!("N{i}")))).collect();
+        names.resize(size, String::new());
+        for (k, (name, _)) in self.elems.iter().enumerate() {
+            if let Some(b) = branches[k] {
+                names[b] = format!("I({name})");
+            }
+        }
+        // GMIN is there for the computer, not for the page.
+        let clean = |v: f64| if v.abs() < 1e-11 { 0.0 } else { v };
+        let rows = (0..size).map(|r| (0..size).map(|c| clean(sys.a[r * size + c] - if r == c && r < self.nodes - 1 { GMIN } else { 0.0 })).collect()).collect();
+        Some((rows, sys.b.iter().map(|v| clean(*v)).collect(), names))
     }
 
     /// The state of every digital part after a step from `before` to `now`.

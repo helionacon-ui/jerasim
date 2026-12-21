@@ -30,9 +30,11 @@ abren los mismos archivos.
   de esquemas `.asc` (convertidos a lista), listas `.cir` y modelos `.lib`.
 - **Digital dentro del analógico**: puertas, inversor con histéresis, biestable D, contador de
   4 bits y temporizador 555 en la misma hoja que resistencias y condensadores.
-- **Ejemplos por asignatura** (50): siguen los temas de los Apuntes de Análisis de circuitos,
+- **Ejemplos por asignatura** (51): siguen los temas de los Apuntes de Análisis de circuitos,
   Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación
   electrónica, Electrónica digital y Regulación automática, con enlace a la guía de cada tema.
+- **Para estudiar**: pasos del cálculo del método de nudos, notas de texto en la hoja, y exportar
+  la pantalla como imagen (PNG) y las curvas como datos (CSV).
 - **Edición**: deshacer/rehacer, selección múltiple (tocando o con recuadro), mover en grupo,
   copiar, pegar y duplicar, y etiquetas de nudo.
 - **Archivos** `.jsim` en la carpeta propia de la app (sin permisos), copia a Descargas/JeraSim,
