@@ -2,6 +2,7 @@
 //! tablets (and in a desktop window, for trying things out). One egui app; the engine does the
 //! sums. At start the user picks one of two looks (see `theme`).
 
+mod analog_ui;
 #[cfg(target_os = "android")]
 mod android;
 mod circuit_ui;
@@ -92,6 +93,7 @@ impl From<Tool> for Tab {
             Tool::Circuit => Tab::Circuit,
             Tool::Fsm => Tab::Fsm,
             Tool::Kmap => Tab::Kmap,
+            Tool::Analog => Tab::Analog,
         }
     }
 }
@@ -126,6 +128,7 @@ pub struct App {
     circuit: circuit_ui::CircuitUi,
     fsm: fsm_ui::FsmUi,
     kmap: kmap_ui::KmapUi,
+    analog: analog_ui::AnalogUi,
     store: Store,
     platform: Box<dyn Platform>,
     dialog: Option<Dialog>,
@@ -178,6 +181,7 @@ impl App {
             circuit: Default::default(),
             fsm: Default::default(),
             kmap: Default::default(),
+            analog: Default::default(),
             store,
             platform,
             dialog: None,
@@ -215,7 +219,9 @@ impl App {
             Some("analogico") => self.tab = Tab::Analog,
             _ => {}
         }
-        if let Some(sub) = var("JERASIM_SUB") {
+        if let Some(sub) = var("JERASIM_SUB").filter(|_| self.tab == Tab::Analog) {
+            self.analog.open_sub(&sub, &mut self.project);
+        } else if let Some(sub) = var("JERASIM_SUB") {
             self.fsm.open_sub(&sub);
             if sub == "circuito" {
                 self.fsm.generate(&mut self.project);
@@ -248,6 +254,7 @@ impl App {
         self.file_name = file_name;
         self.circuit.reset();
         self.fsm.reset();
+        self.analog.reset();
         self.dialog = None;
     }
 
@@ -265,6 +272,7 @@ impl App {
         self.project.tool = match self.tab {
             Tab::Fsm => Tool::Fsm,
             Tab::Kmap => Tool::Kmap,
+            Tab::Analog => Tool::Analog,
             _ => Tool::Circuit,
         };
         let web = self.platform.can_pick_file();
@@ -476,26 +484,6 @@ impl App {
         });
     }
 
-    fn analog(ui: &mut egui::Ui, pal: &Palette) {
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.panel).inner_margin(16)).show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.label(RichText::new("Simulación analógica: todavía no").size(20.0).strong());
-                ui.add_space(6.0);
-                ui.label("Esta primera versión es la parte digital. La analógica es la fase 2 del proyecto:");
-                for line in [
-                    "• Editor de esquemas con resistencias, condensadores, bobinas, fuentes, diodos, transistores y operacionales.",
-                    "• Análisis de punto de trabajo, transitorio, barrido en continua y respuesta en frecuencia.",
-                    "• Abrir esquemas .asc y listas de conexiones .cir, e importar modelos .lib / .sub / .mod.",
-                    "• Osciloscopio, multímetro y diagrama de Bode como instrumentos.",
-                ] {
-                    ui.label(line);
-                }
-                ui.add_space(6.0);
-                ui.label(RichText::new("Mientras tanto, esta pestaña no simula nada: no hay nada a medias escondido aquí.").color(pal.dim));
-            });
-        });
-    }
-
     fn dialogs(&mut self, ctx: &egui::Context, pal: &Palette) {
         let Some(dialog) = self.dialog.take() else { return };
         let mut open = true;
@@ -696,6 +684,10 @@ const HELP: &[(&str, &str)] = &[
         "De 2 a 6 variables. Toca las casillas (0, 1, X) o escribe la función: A'B + C(A ^ D). La negación es A' o !A; el producto, AB o A·B; la suma, A+B. Abajo salen la función mínima y cada grupo con su término.",
     ),
     (
+        "Analógico",
+        "Esquema: añade piezas, tócalas para cambiar su valor (4.7k, 100n, 2.2u, 1Meg) o girarlas, y une terminales tocando uno y luego otro. Hace falta una Tierra. Las sondas dicen qué tensiones se miden; el amperímetro, qué corrientes. Elige el análisis (punto de trabajo, transitorio, frecuencia o barrido) y pulsa Simular. En las gráficas, pasa el dedo para leer los valores. Lista de conexiones: el mismo circuito escrito línea a línea (R1 ent sal 1k), con .op, .tran, .ac o .dc.",
+    ),
+    (
         "Archivos",
         "En Android los proyectos (.jsim) se guardan en la carpeta propia de la app, sin pedir permisos. Para sacarlos: «Guardar como» y «Guardar y copiar a Descargas». Para meterlos: «Abrir con JeraSim» desde el gestor de archivos, la carpeta Descargas/JeraSim o el cable USB. Lo que tengas en pantalla se conserva aunque cierres la app. En la versión web, «Guardar» descarga el archivo y «Abrir» deja elegir uno del dispositivo.",
     ),
@@ -757,7 +749,7 @@ impl eframe::App for App {
                         .frame(egui::Frame::new().fill(pal.panel).inner_margin(egui::Margin::symmetric(10, 0)))
                         .show(ui, |ui| self.kmap.show(ui, &mut self.project.kmap, &mut env));
                 }
-                Tab::Analog => Self::analog(ui, &pal),
+                Tab::Analog => self.analog.show(ui, &mut self.project, &mut env),
             }
         });
         if let Some((text, error)) = say {

@@ -1,0 +1,672 @@
+//! Analog circuits: modified nodal analysis with Newton's method for the nonlinear parts.
+//! Operating point, transient (trapezoidal rule), small-signal frequency response and DC sweep.
+//! Written from the textbook formulation; node 0 is ground.
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Wave {
+    Dc(f64),
+    Sine { offset: f64, amp: f64, freq: f64 },
+    Pulse { v1: f64, v2: f64, delay: f64, rise: f64, fall: f64, width: f64, period: f64 },
+}
+
+impl Wave {
+    pub fn at(&self, t: f64) -> f64 {
+        match *self {
+            Wave::Dc(v) => v,
+            Wave::Sine { offset, amp, freq } => offset + amp * (2.0 * std::f64::consts::PI * freq * t).sin(),
+            Wave::Pulse { v1, v2, delay, rise, fall, width, period } => {
+                if t < delay {
+                    return v1;
+                }
+                let mut u = t - delay;
+                if period > 0.0 {
+                    u %= period;
+                }
+                let (rise, fall) = (rise.max(1e-12), fall.max(1e-12));
+                if u < rise {
+                    v1 + (v2 - v1) * u / rise
+                } else if u < rise + width {
+                    v2
+                } else if u < rise + width + fall {
+                    v2 + (v1 - v2) * (u - rise - width) / fall
+                } else {
+                    v1
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Elem {
+    R {
+        a: usize,
+        b: usize,
+        r: f64,
+    },
+    C {
+        a: usize,
+        b: usize,
+        c: f64,
+    },
+    L {
+        a: usize,
+        b: usize,
+        l: f64,
+    },
+    /// A voltage source; `ac` is its amplitude in the frequency analysis.
+    V {
+        p: usize,
+        n: usize,
+        wave: Wave,
+        ac: f64,
+    },
+    /// A current source: the current goes from `p` through the source to `n`.
+    I {
+        p: usize,
+        n: usize,
+        wave: Wave,
+    },
+    D {
+        a: usize,
+        k: usize,
+        is: f64,
+        n: f64,
+    },
+    Bjt {
+        c: usize,
+        b: usize,
+        e: usize,
+        pnp: bool,
+        is: f64,
+        bf: f64,
+        br: f64,
+    },
+    Mos {
+        d: usize,
+        g: usize,
+        s: usize,
+        pch: bool,
+        kp: f64,
+        vt: f64,
+        lambda: f64,
+    },
+    OpAmp {
+        p: usize,
+        n: usize,
+        out: usize,
+        gain: f64,
+        vsat: f64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Netlist {
+    /// How many nodes, ground included.
+    pub nodes: usize,
+    pub elems: Vec<(String, Elem)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct C64 {
+    pub re: f64,
+    pub im: f64,
+}
+
+impl C64 {
+    pub fn new(re: f64, im: f64) -> Self {
+        C64 { re, im }
+    }
+    pub fn abs(self) -> f64 {
+        self.re.hypot(self.im)
+    }
+    /// The angle in degrees.
+    pub fn deg(self) -> f64 {
+        self.im.atan2(self.re).to_degrees()
+    }
+    fn mul(self, o: C64) -> C64 {
+        C64::new(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re)
+    }
+    fn div(self, o: C64) -> C64 {
+        let d = o.re * o.re + o.im * o.im;
+        C64::new((self.re * o.re + self.im * o.im) / d, (self.im * o.re - self.re * o.im) / d)
+    }
+    fn sub(self, o: C64) -> C64 {
+        C64::new(self.re - o.re, self.im - o.im)
+    }
+}
+
+/// Thermal voltage at 27 °C.
+const VT: f64 = 0.025852;
+const GMIN: f64 = 1e-12;
+
+/// A junction: its current and conductance. Above the voltage that gives 10 A the curve goes on
+/// straight, so Newton's steps never overflow.
+fn junction(v: f64, is: f64, nvt: f64) -> (f64, f64) {
+    let vlim = nvt * (10.0 / is + 1.0).ln();
+    if v > vlim {
+        let e = (vlim / nvt).exp();
+        let g = is * e / nvt;
+        (is * (e - 1.0) + g * (v - vlim), g)
+    } else {
+        let e = (v / nvt).exp();
+        (is * (e - 1.0), is * e / nvt + GMIN)
+    }
+}
+
+/// Solves a·x = b (a is n×n, row by row). None when the matrix is singular.
+fn solve(mut a: Vec<f64>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len();
+    for col in 0..n {
+        let pivot = (col..n).max_by(|&i, &j| a[i * n + col].abs().total_cmp(&a[j * n + col].abs()))?;
+        if a[pivot * n + col].abs() < 1e-18 {
+            return None;
+        }
+        if pivot != col {
+            for k in 0..n {
+                a.swap(col * n + k, pivot * n + k);
+            }
+            b.swap(col, pivot);
+        }
+        for row in col + 1..n {
+            let f = a[row * n + col] / a[col * n + col];
+            if f != 0.0 {
+                for k in col..n {
+                    a[row * n + k] -= f * a[col * n + k];
+                }
+                b[row] -= f * b[col];
+            }
+        }
+    }
+    for row in (0..n).rev() {
+        let mut s = b[row];
+        for k in row + 1..n {
+            s -= a[row * n + k] * b[k];
+        }
+        b[row] = s / a[row * n + row];
+    }
+    b.iter().all(|v| v.is_finite()).then_some(b)
+}
+
+fn solve_c(mut a: Vec<C64>, mut b: Vec<C64>) -> Option<Vec<C64>> {
+    let n = b.len();
+    for col in 0..n {
+        let pivot = (col..n).max_by(|&i, &j| a[i * n + col].abs().total_cmp(&a[j * n + col].abs()))?;
+        if a[pivot * n + col].abs() < 1e-18 {
+            return None;
+        }
+        if pivot != col {
+            for k in 0..n {
+                a.swap(col * n + k, pivot * n + k);
+            }
+            b.swap(col, pivot);
+        }
+        for row in col + 1..n {
+            let f = a[row * n + col].div(a[col * n + col]);
+            for k in col..n {
+                a[row * n + k] = a[row * n + k].sub(f.mul(a[col * n + k]));
+            }
+            b[row] = b[row].sub(f.mul(b[col]));
+        }
+    }
+    for row in (0..n).rev() {
+        let mut s = b[row];
+        for k in row + 1..n {
+            s = s.sub(a[row * n + k].mul(b[k]));
+        }
+        b[row] = s.div(a[row * n + row]);
+    }
+    b.iter().all(|v| v.re.is_finite() && v.im.is_finite()).then_some(b)
+}
+
+/// The equations being filled in: unknowns are the node voltages (but ground) and then one
+/// current for each source, inductor and amplifier.
+struct Sys {
+    n: usize,
+    a: Vec<f64>,
+    b: Vec<f64>,
+}
+
+impl Sys {
+    fn new(n: usize) -> Sys {
+        Sys { n, a: vec![0.0; n * n], b: vec![0.0; n] }
+    }
+    fn add(&mut self, r: Option<usize>, c: Option<usize>, v: f64) {
+        if let (Some(r), Some(c)) = (r, c) {
+            self.a[r * self.n + c] += v;
+        }
+    }
+    fn rhs(&mut self, r: Option<usize>, v: f64) {
+        if let Some(r) = r {
+            self.b[r] += v;
+        }
+    }
+    fn conductance(&mut self, a: Option<usize>, b: Option<usize>, g: f64) {
+        self.add(a, a, g);
+        self.add(b, b, g);
+        self.add(a, b, -g);
+        self.add(b, a, -g);
+    }
+    /// A current from `from` to `to` that is `i0` now and changes with the voltages in `ctrl`
+    /// (each a pair of nodes and a conductance), around the present solution `x`.
+    fn controlled(&mut self, from: Option<usize>, to: Option<usize>, i0: f64, ctrl: &[(Option<usize>, Option<usize>, f64)], x: &[f64]) {
+        let at = |n: Option<usize>| n.map_or(0.0, |i| x[i]);
+        let mut constant = i0;
+        for &(p, n, g) in ctrl {
+            constant -= g * (at(p) - at(n));
+            self.add(from, p, g);
+            self.add(from, n, -g);
+            self.add(to, p, -g);
+            self.add(to, n, g);
+        }
+        self.rhs(from, -constant);
+        self.rhs(to, constant);
+    }
+}
+
+fn ix(node: usize) -> Option<usize> {
+    node.checked_sub(1)
+}
+
+#[derive(Clone, Copy)]
+enum Mode {
+    /// Sources at their value at t = 0, times `scale`.
+    Dc { scale: f64 },
+    /// One step of length `h` ending at `t`; `trap` picks the trapezoidal rule over Euler's.
+    Tran { t: f64, h: f64, trap: bool },
+}
+
+/// What the reactive parts remember from the step before.
+#[derive(Clone)]
+struct Memory {
+    x: Vec<f64>,
+    /// The current of each capacitor (by element).
+    icap: Vec<f64>,
+}
+
+/// The result of an analysis over time or over a swept source: the solutions, one per point.
+#[derive(Clone, Debug, Default)]
+pub struct Sweep {
+    pub x: Vec<f64>,
+    pub sol: Vec<Vec<f64>>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Ac {
+    pub f: Vec<f64>,
+    pub sol: Vec<Vec<C64>>,
+}
+
+impl Netlist {
+    /// For each element, the index of its current among the unknowns, and the size of the system.
+    fn layout(&self) -> (Vec<Option<usize>>, usize) {
+        let mut next = self.nodes.saturating_sub(1);
+        let branches = self
+            .elems
+            .iter()
+            .map(|(_, e)| {
+                matches!(e, Elem::V { .. } | Elem::L { .. } | Elem::OpAmp { .. }).then(|| {
+                    next += 1;
+                    next - 1
+                })
+            })
+            .collect();
+        (branches, next)
+    }
+
+    /// The voltage of a node in a solution.
+    pub fn volt(&self, sol: &[f64], node: usize) -> f64 {
+        ix(node).and_then(|i| sol.get(i)).copied().unwrap_or(0.0)
+    }
+
+    pub fn volt_c(&self, sol: &[C64], node: usize) -> C64 {
+        ix(node).and_then(|i| sol.get(i)).copied().unwrap_or_default()
+    }
+
+    /// The current through an element, where it can be read from a solution: resistors and
+    /// diodes (from the first pin to the second), inductors, and sources (out of the + pin).
+    pub fn current(&self, sol: &[f64], elem: usize) -> Option<f64> {
+        let (branches, _) = self.layout();
+        match &self.elems.get(elem)?.1 {
+            Elem::R { a, b, r } => Some((self.volt(sol, *a) - self.volt(sol, *b)) / r),
+            Elem::D { a, k, is, n } => Some(junction(self.volt(sol, *a) - self.volt(sol, *k), *is, n * VT).0),
+            Elem::L { .. } => sol.get(branches[elem]?).copied(),
+            Elem::V { .. } => sol.get(branches[elem]?).map(|i| -i),
+            Elem::I { wave, .. } => Some(wave.at(0.0)),
+            _ => None,
+        }
+    }
+
+    fn build(&self, x: &[f64], mode: Mode, mem: Option<&Memory>) -> Sys {
+        let (branches, size) = self.layout();
+        let mut s = Sys::new(size);
+        let at = |n: usize| ix(n).map_or(0.0, |i| x[i]);
+        let before = |n: usize| mem.map_or(0.0, |m| ix(n).map_or(0.0, |i| m.x[i]));
+        for i in 0..self.nodes.saturating_sub(1) {
+            s.add(Some(i), Some(i), GMIN);
+        }
+        let source = |w: &Wave| match mode {
+            Mode::Dc { scale } => w.at(0.0) * scale,
+            Mode::Tran { t, .. } => w.at(t),
+        };
+        for (k, (_, e)) in self.elems.iter().enumerate() {
+            let br = branches[k];
+            match *e {
+                Elem::R { a, b, r } => s.conductance(ix(a), ix(b), 1.0 / r.abs().max(1e-9)),
+                Elem::C { a, b, c } => {
+                    if let Mode::Tran { h, trap, .. } = mode {
+                        let geq = if trap { 2.0 * c / h } else { c / h };
+                        let ip = if trap { mem.map_or(0.0, |m| m.icap[k]) } else { 0.0 };
+                        s.conductance(ix(a), ix(b), geq);
+                        let constant = -geq * (before(a) - before(b)) - ip;
+                        s.rhs(ix(a), -constant);
+                        s.rhs(ix(b), constant);
+                    }
+                }
+                Elem::L { a, b, l } => {
+                    s.add(ix(a), br, 1.0);
+                    s.add(ix(b), br, -1.0);
+                    s.add(br, ix(a), 1.0);
+                    s.add(br, ix(b), -1.0);
+                    if let Mode::Tran { h, trap, .. } = mode {
+                        let ip = mem.zip(br).map_or(0.0, |(m, i)| m.x[i]);
+                        let z = if trap { 2.0 * l / h } else { l / h };
+                        s.add(br, br, -z);
+                        s.rhs(br, -z * ip - if trap { before(a) - before(b) } else { 0.0 });
+                    }
+                }
+                Elem::V { p, n, ref wave, .. } => {
+                    s.add(ix(p), br, 1.0);
+                    s.add(ix(n), br, -1.0);
+                    s.add(br, ix(p), 1.0);
+                    s.add(br, ix(n), -1.0);
+                    s.rhs(br, source(wave));
+                }
+                Elem::I { p, n, ref wave } => {
+                    let i = source(wave);
+                    s.rhs(ix(p), -i);
+                    s.rhs(ix(n), i);
+                }
+                Elem::D { a, k, is, n } => {
+                    let (i, g) = junction(at(a) - at(k), is, n * VT);
+                    s.controlled(ix(a), ix(k), i, &[(ix(a), ix(k), g)], x);
+                }
+                Elem::Bjt { c, b, e, pnp, is, bf, br: beta_r } => {
+                    let sg = if pnp { -1.0 } else { 1.0 };
+                    let (ibe, gbe) = junction(sg * (at(b) - at(e)), is, VT);
+                    let (ibc, gbc) = junction(sg * (at(b) - at(c)), is, VT);
+                    let (b_, c_, e_) = (ix(b), ix(c), ix(e));
+                    s.controlled(c_, e_, sg * (ibe - ibc), &[(b_, e_, gbe), (b_, c_, -gbc)], x);
+                    s.controlled(b_, e_, sg * ibe / bf, &[(b_, e_, gbe / bf)], x);
+                    s.controlled(b_, c_, sg * ibc / beta_r, &[(b_, c_, gbc / beta_r)], x);
+                }
+                Elem::Mos { d, g, s: src, pch, kp, vt, lambda } => {
+                    let sg = if pch { -1.0 } else { 1.0 };
+                    // The pin at the higher voltage (lower, for a P channel) acts as the drain.
+                    let (d, src) = if sg * (at(d) - at(src)) < 0.0 { (src, d) } else { (d, src) };
+                    let (vgs, vds) = (sg * (at(g) - at(src)), sg * (at(d) - at(src)));
+                    let vov = vgs - vt.abs();
+                    let (id, gm, gds) = if vov <= 0.0 {
+                        (0.0, 0.0, 0.0)
+                    } else if vds < vov {
+                        let base = kp * (vov * vds - vds * vds / 2.0);
+                        (base * (1.0 + lambda * vds), kp * vds * (1.0 + lambda * vds), kp * (vov - vds) * (1.0 + lambda * vds) + base * lambda)
+                    } else {
+                        let base = kp / 2.0 * vov * vov;
+                        (base * (1.0 + lambda * vds), kp * vov * (1.0 + lambda * vds), base * lambda)
+                    };
+                    s.controlled(ix(d), ix(src), sg * id, &[(ix(g), ix(src), gm), (ix(d), ix(src), gds + GMIN)], x);
+                }
+                Elem::OpAmp { p, n, out, gain, vsat } => {
+                    let vd = at(p) - at(n);
+                    let th = (gain * vd / vsat).tanh();
+                    let g = gain * (1.0 - th * th) + 1e-9;
+                    s.add(ix(out), br, 1.0);
+                    s.add(br, ix(out), 1.0);
+                    s.add(br, ix(p), -g);
+                    s.add(br, ix(n), g);
+                    s.rhs(br, vsat * th - g * vd);
+                }
+            }
+        }
+        s
+    }
+
+    fn linear(&self) -> bool {
+        !self.elems.iter().any(|(_, e)| matches!(e, Elem::D { .. } | Elem::Bjt { .. } | Elem::Mos { .. } | Elem::OpAmp { .. }))
+    }
+
+    /// The junction voltages for a solution, to keep Newton's steps on them short.
+    fn junctions(&self, x: &[f64]) -> Vec<f64> {
+        let at = |n: usize| ix(n).map_or(0.0, |i| x[i]);
+        let mut v = Vec::new();
+        for (_, e) in &self.elems {
+            match *e {
+                Elem::D { a, k, .. } => v.push(at(a) - at(k)),
+                Elem::Bjt { c, b, e, pnp, .. } => {
+                    let sg = if pnp { -1.0 } else { 1.0 };
+                    v.push(sg * (at(b) - at(e)));
+                    v.push(sg * (at(b) - at(c)));
+                }
+                _ => {}
+            }
+        }
+        v
+    }
+
+    fn newton(&self, mut x: Vec<f64>, mode: Mode, mem: Option<&Memory>) -> Option<Vec<f64>> {
+        let linear = self.linear();
+        for _ in 0..400 {
+            let s = self.build(&x, mode, mem);
+            let next = solve(s.a, s.b)?;
+            if linear {
+                return Some(next);
+            }
+            let (old, new) = (self.junctions(&x), self.junctions(&next));
+            let mut alpha: f64 = 1.0;
+            for (o, n) in old.iter().zip(&new) {
+                if *n > 0.4 && n - o > 0.1 {
+                    alpha = alpha.min(0.1 / (n - o));
+                }
+            }
+            let mut worst: f64 = 0.0;
+            for (xi, ni) in x.iter_mut().zip(&next) {
+                let d = alpha * (ni - *xi);
+                worst = worst.max(d.abs() / (1.0 + xi.abs()));
+                *xi += d;
+            }
+            if alpha == 1.0 && worst < 1e-7 {
+                return Some(x);
+            }
+        }
+        None
+    }
+
+    /// The operating point (capacitors open, inductors shorted, sources at their value at t = 0).
+    pub fn op(&self) -> Result<Vec<f64>, String> {
+        self.op_from(None)
+    }
+
+    fn op_from(&self, guess: Option<Vec<f64>>) -> Result<Vec<f64>, String> {
+        let (_, size) = self.layout();
+        if size == 0 {
+            return Ok(Vec::new());
+        }
+        let start = guess.filter(|g| g.len() == size).unwrap_or_else(|| vec![0.0; size]);
+        if let Some(x) = self.newton(start, Mode::Dc { scale: 1.0 }, None) {
+            return Ok(x);
+        }
+        // Raise the sources little by little, each solution the start of the next.
+        for steps in [10, 50, 200] {
+            let mut x = Some(vec![0.0; size]);
+            for k in 1..=steps {
+                x = x.and_then(|x| self.newton(x, Mode::Dc { scale: k as f64 / steps as f64 }, None));
+            }
+            if let Some(x) = x {
+                return Ok(x);
+            }
+        }
+        Err("no se encuentra el punto de trabajo (¿falta una conexión, o hay fuentes en conflicto?)".into())
+    }
+
+    fn step(&self, mem: &mut Memory, t: f64, h: f64, trap: bool, depth: u32) -> Result<(), String> {
+        let mode = Mode::Tran { t, h, trap };
+        match self.newton(mem.x.clone(), mode, Some(mem)) {
+            Some(x) => {
+                for (k, (_, e)) in self.elems.iter().enumerate() {
+                    if let Elem::C { a, b, c } = *e {
+                        let dv = (self.volt(&x, a) - self.volt(&x, b)) - (self.volt(&mem.x, a) - self.volt(&mem.x, b));
+                        mem.icap[k] = if trap { 2.0 * c / h * dv - mem.icap[k] } else { c / h * dv };
+                    }
+                }
+                mem.x = x;
+                Ok(())
+            }
+            None if depth < 8 => {
+                // Two half steps, with Euler's rule, which is the steadier one.
+                self.step(mem, t - h / 2.0, h / 2.0, false, depth + 1)?;
+                self.step(mem, t, h / 2.0, false, depth + 1)
+            }
+            None => Err(format!("la simulación no converge en t = {t:.4e} s")),
+        }
+    }
+
+    /// From the operating point to `stop` seconds, in `points` equal steps.
+    pub fn tran(&self, stop: f64, points: usize) -> Result<Sweep, String> {
+        if stop.is_nan() || stop <= 0.0 || points == 0 {
+            return Err("el tiempo final debe ser mayor que cero".into());
+        }
+        let x0 = self.op()?;
+        let mut mem = Memory { x: x0.clone(), icap: vec![0.0; self.elems.len()] };
+        let h = stop / points as f64;
+        let mut out = Sweep { x: vec![0.0], sol: vec![x0] };
+        for k in 1..=points {
+            let t = k as f64 * h;
+            // The first step with Euler's rule: the capacitor currents are not known yet.
+            self.step(&mut mem, t, h, k > 1, 0)?;
+            out.x.push(t);
+            out.sol.push(mem.x.clone());
+        }
+        Ok(out)
+    }
+
+    /// The operating point for each value of one source, from `from` to `to`.
+    pub fn dc_sweep(&self, elem: usize, from: f64, to: f64, points: usize) -> Result<Sweep, String> {
+        let mut work = self.clone();
+        let mut out = Sweep::default();
+        let mut last = None;
+        for k in 0..=points.max(1) {
+            let v = from + (to - from) * k as f64 / points.max(1) as f64;
+            match work.elems.get_mut(elem).map(|e| &mut e.1) {
+                Some(Elem::V { wave, .. }) | Some(Elem::I { wave, .. }) => *wave = Wave::Dc(v),
+                _ => return Err("el barrido necesita una fuente".into()),
+            }
+            let x = work.op_from(last.take())?;
+            out.x.push(v);
+            out.sol.push(x.clone());
+            last = Some(x);
+        }
+        Ok(out)
+    }
+
+    /// The response to small sine signals around the operating point, at `points` frequencies
+    /// spread evenly on a logarithmic scale. The input is every source with `ac` not zero.
+    pub fn ac(&self, f1: f64, f2: f64, points: usize) -> Result<Ac, String> {
+        if f1.is_nan() || f2.is_nan() || f1 <= 0.0 || f2 <= f1 {
+            return Err("las frecuencias deben ser mayores que cero y la final mayor que la inicial".into());
+        }
+        let x = self.op()?;
+        let (branches, size) = self.layout();
+        let jac = self.build(&x, Mode::Dc { scale: 1.0 }, None);
+        let mut out = Ac::default();
+        for k in 0..points.max(2) {
+            let f = f1 * (f2 / f1).powf(k as f64 / (points.max(2) - 1) as f64);
+            let w = 2.0 * std::f64::consts::PI * f;
+            let mut a: Vec<C64> = jac.a.iter().map(|v| C64::new(*v, 0.0)).collect();
+            let mut b = vec![C64::default(); size];
+            let mut add = |r: Option<usize>, c: Option<usize>, v: C64| {
+                if let (Some(r), Some(c)) = (r, c) {
+                    let cell = &mut a[r * size + c];
+                    *cell = C64::new(cell.re + v.re, cell.im + v.im);
+                }
+            };
+            for (i, (_, e)) in self.elems.iter().enumerate() {
+                match *e {
+                    Elem::C { a: p, b: q, c } => {
+                        let y = C64::new(0.0, w * c);
+                        let ny = C64::new(0.0, -w * c);
+                        add(ix(p), ix(p), y);
+                        add(ix(q), ix(q), y);
+                        add(ix(p), ix(q), ny);
+                        add(ix(q), ix(p), ny);
+                    }
+                    Elem::L { l, .. } => add(branches[i], branches[i], C64::new(0.0, -w * l)),
+                    Elem::V { ac, .. } => {
+                        if let Some(r) = branches[i] {
+                            b[r] = C64::new(ac, 0.0);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let sol = solve_c(a, b).ok_or("el circuito no tiene solución en alterna")?;
+            out.f.push(f);
+            out.sol.push(sol);
+        }
+        Ok(out)
+    }
+}
+
+/// A number as engineers write it: `4.7k`, `100n`, `2.2u`, `1Meg`, `10m`. `M` alone is mega and
+/// `m` milli; letters after the multiplier (a unit) are ignored.
+pub fn parse_value(text: &str) -> Option<f64> {
+    let t = text.trim().replace(',', ".").replace('µ', "u");
+    let end = t
+        .char_indices()
+        .find(|&(i, c)| {
+            !(c.is_ascii_digit()
+                || c == '.'
+                || ((c == '-' || c == '+') && (i == 0 || t[..i].ends_with(['e', 'E'])))
+                || ((c == 'e' || c == 'E') && t[i + 1..].starts_with(|d: char| d.is_ascii_digit() || d == '-' || d == '+')))
+        })
+        .map_or(t.len(), |(i, _)| i);
+    let number: f64 = t[..end].parse().ok()?;
+    let rest = &t[end..];
+    let lower = rest.to_lowercase();
+    let scale = if lower.starts_with("meg") || rest.starts_with('M') {
+        1e6
+    } else {
+        match lower.chars().next() {
+            Some('t') => 1e12,
+            Some('g') => 1e9,
+            Some('k') => 1e3,
+            Some('m') => 1e-3,
+            Some('u') => 1e-6,
+            Some('n') => 1e-9,
+            Some('p') => 1e-12,
+            Some('f') => 1e-15,
+            _ => 1.0,
+        }
+    };
+    Some(number * scale)
+}
+
+/// A value with its multiplier and unit: `4.7 kΩ`, `-12.3 mV`.
+pub fn format_value(v: f64, unit: &str) -> String {
+    if v == 0.0 || !v.is_finite() {
+        return format!("{v} {unit}");
+    }
+    let table = [(1e9, "G"), (1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "µ"), (1e-9, "n"), (1e-12, "p")];
+    let (scale, prefix) = table.iter().find(|(s, _)| v.abs() >= *s * 0.9995).copied().unwrap_or((1e-12, "p"));
+    let x = v / scale;
+    let digits = if x.abs() >= 100.0 {
+        1
+    } else if x.abs() >= 10.0 {
+        2
+    } else {
+        3
+    };
+    let s = format!("{x:.digits$}");
+    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
+    format!("{s} {prefix}{unit}")
+}

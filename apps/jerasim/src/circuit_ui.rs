@@ -148,9 +148,11 @@ fn routes(c: &Circuit) -> Routed {
                 nets.len() - 1
             });
             match (c.comp(w.from.0), c.comp(w.to.0)) {
-                (Some(a), Some(b)) => Job { net: net as u32, from: cell(out_pos(a, w.from.1 as usize)), to: cell(in_pos(b, w.to.1 as usize)) },
+                (Some(a), Some(b)) => {
+                    Job { net: net as u32, from: cell(out_pos(a, w.from.1 as usize)), from_dir: 0, to: cell(in_pos(b, w.to.1 as usize)), to_dir: 1 }
+                }
                 // A wire to nowhere gets no way.
-                _ => Job { net: net as u32, from: (0, 0), to: (0, 0) },
+                _ => Job { net: net as u32, from: (0, 0), from_dir: 0, to: (0, 0), to_dir: 1 },
             }
         })
         .collect();

@@ -95,8 +95,8 @@ def cover(c, doc):
     c.setFont("Sans", 15)
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
-    c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Máquinas de Moore y Mealy · Karnaugh · Memorias")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 0.1 · fase 1 (digital)")
+    c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 0.2 · digital y analógica")
 
 
 def page(c, doc):
@@ -135,7 +135,7 @@ table([["Pestaña", "Para qué"],
        ["Circuito", "Montar y simular circuitos con puertas, biestables, bloques y memorias."],
        ["Máquina de estados", "Dibujar un autómata de Moore o de Mealy, simularlo y diseñarlo hasta el circuito."],
        ["Karnaugh", "Simplificar funciones de 2 a 6 variables, con los grupos explicados."],
-       ["Analógico", "Todavía no simula nada: es la fase 2 (ver el capítulo 7)."]], [0.25, 0.75])
+       ["Analógico", "Dibujar circuitos con resistencias, condensadores, fuentes, diodos, transistores y operacionales, y simularlos."]], [0.25, 0.75])
 P("En el móvil la barra se compacta: <b>Nuevo, Abrir, Guardar, Guardar como</b> y <b>Ejemplos</b> están dentro del botón <b>Archivo</b>.")
 pic("movil", "La misma app en un móvil (Galaxy A54).", 0.3)
 
@@ -210,8 +210,49 @@ table([["Operación", "Se escribe", "Ejemplo"],
        ["Paréntesis", "( )", "(A + B)'"]], [0.3, 0.4, 0.3])
 P("Los nombres son una letra, con dígitos si hace falta: <b>Q1Q0'</b> son dos variables, Q1 y Q0.", small)
 
-H1("5. Archivos")
-P("Los proyectos se guardan con extensión <b>.jsim</b>. Un proyecto lleva las tres cosas a la vez: el circuito, la máquina de estados y el mapa.")
+H1("5. Analógico")
+P("Para circuitos con resistencias, condensadores, bobinas, fuentes, diodos, transistores y amplificadores operacionales. Tiene dos formas de trabajar: el <b>Esquema</b>, dibujando, y la <b>Lista de conexiones</b>, escribiendo.")
+pic("an_amp", "Un amplificador en emisor común: 10 mV de entrada (azul) y la salida amplificada e invertida (naranja).")
+H2("Dibujar el esquema")
+steps(["Pulsa una pieza de la lista (en móvil, antes <b>+ Componente</b>) y arrástrala a su sitio.",
+       "Tócala para seleccionarla: abajo se cambian su nombre y sus valores, se gira con <b>Girar</b> y se borra.",
+       "Para unir, toca un terminal y luego otro (o arrastra de uno a otro). Los cables se trazan solos; un punto gordo es una unión.",
+       "Para quitar los cables de un terminal, tócalo dos veces. <b>Quitar cables</b> quita todos los de la pieza.",
+       "Pon siempre una <b>Tierra</b> unida al circuito: es el punto de 0 V. Sin ella no se puede simular.",
+       "Pon una <b>Sonda de tensión</b> en cada punto que quieras medir y dale nombre (ent, sal). Sin sondas se miden todos los nudos."])
+P("Los valores se escriben como en clase: <b>4.7k</b>, <b>100n</b>, <b>2.2u</b>, <b>10m</b>, <b>1Meg</b>. Cuidado: <b>m</b> es mili y <b>M</b> o <b>Meg</b> es mega.", note)
+H2("Piezas")
+table([["Familia", "Piezas", "Valores"],
+       ["Básicos", "Tierra, Resistencia, Condensador, Bobina", "Su valor en Ω, F o H."],
+       ["Fuentes", "Tensión continua, Senoidal, Pulsos, Corriente", "Senoidal: amplitud, frecuencia y continua. Pulsos: nivel bajo, nivel alto, periodo, ancho y duración de los flancos."],
+       ["Diodos", "Diodo, LED", "Corriente de saturación Is y factor n."],
+       ["Transistores y amplificadores", "NPN, PNP, MOSFET de canal N y P, Amplificador operacional", "Bipolar: beta e Is. MOSFET: Kp, Vt y lambda (Id = Kp/2·(Vgs − Vt)²). Operacional: ganancia y tensión de saturación."],
+       ["Medida", "Sonda de tensión, Amperímetro", "El amperímetro se pone en serie; mide la corriente que entra por su terminal izquierdo."]], [0.22, 0.38, 0.4])
+H2("Los cuatro análisis")
+table([["Análisis", "Qué calcula", "Qué se ve"],
+       ["Punto de trabajo", "Tensiones y corrientes en continua (condensadores abiertos, bobinas en corto).", "La lista de tensiones y corrientes, y el valor junto a cada sonda."],
+       ["Transitorio", "La evolución en el tiempo desde 0 hasta el tiempo que indiques.", "Las tensiones de las sondas y las corrientes de los amperímetros frente al tiempo."],
+       ["Frecuencia", "La respuesta a una senoide pequeña entre dos frecuencias. La entrada es la fuente senoidal o de pulsos (si no hay, la primera fuente).", "Diagrama de Bode: módulo en dB y fase en grados."],
+       ["Barrido", "El punto de trabajo para cada valor de una fuente, entre dos valores.", "Cada tensión frente al valor de la fuente (curvas de transferencia, característica de un diodo)."]], [0.2, 0.42, 0.38])
+P("Pulsa <b>Simular</b>. En las gráficas, pasa el dedo por encima para leer los valores en ese punto.")
+pic("an_bode", "El Bode de un filtro RC: −3 dB y −45° en 159 Hz, y −20 dB por década. Interfaz Esquema clásico.", 0.85)
+pic("an_op", "El punto de trabajo de un divisor de tensión, en el móvil.", 0.3)
+H2("Lista de conexiones")
+P("El mismo circuito, escrito: una línea por componente con su nombre, sus nudos y su valor. La primera letra del nombre dice qué es. El nudo <b>0</b> es tierra.")
+pic("an_lista", "Un filtro RC escrito como lista y su respuesta al escalón.", 0.85)
+table([["Línea", "Significado"],
+       ["R1 ent sal 1k", "Resistencia de 1 kΩ entre los nudos ent y sal. Igual con C (condensador) y L (bobina)."],
+       ["V1 ent 0 5", "Fuente de 5 V. También SIN(continua amplitud frecuencia) y PULSE(v1 v2 retardo subida bajada ancho periodo). Con «AC 1» es la entrada del análisis en frecuencia."],
+       ["I1 0 a 1m", "Fuente de corriente de 1 mA que entra en el nudo a."],
+       ["D1 a k MOD", "Diodo de ánodo a y cátodo k, con el modelo MOD (opcional)."],
+       ["Q1 c b e MOD", "Transistor bipolar: colector, base, emisor y modelo."],
+       ["M1 d g s MOD", "MOSFET: drenador, puerta, fuente y modelo."],
+       [".model MOD NPN(BF=100 IS=1e-14)", "Un modelo. Tipos: D, NPN, PNP, NMOS, PMOS. Parámetros: IS, N, BF, BR, KP, VTO, LAMBDA."],
+       [".op   .tran 20m   .ac dec 20 1 100k   .dc V1 0 5 0.1", "El análisis: uno por lista. Sin ninguno se calcula el punto de trabajo."],
+       ["* texto", "Comentario. Una línea que empieza por + continúa la anterior."]], [0.4, 0.6])
+
+H1("6. Archivos")
+P("Los proyectos se guardan con extensión <b>.jsim</b>. Un proyecto lleva todo a la vez: el circuito lógico, la máquina de estados, el mapa, el esquema analógico y la lista de conexiones.")
 table([["Quiero…", "Cómo"],
        ["Guardar", "<b>Guardar</b>. La primera vez pide un nombre. Un punto junto al nombre avisa de cambios sin guardar."],
        ["Abrir uno mío", "<b>Abrir</b>: lista los proyectos de la carpeta de JeraSim, el más reciente primero."],
@@ -221,7 +262,7 @@ table([["Quiero…", "Cómo"],
 P("<b>En la versión web</b> no hay carpeta: <b>Guardar</b> descarga el archivo .jsim y <b>Abrir</b> deja elegir uno del dispositivo. Lo que tengas en pantalla se conserva en ese navegador.")
 P("La app no pide ningún permiso de almacenamiento. Lo que tengas en pantalla se conserva aunque cierres la app sin guardar, y si abres otro proyecto con cambios pendientes, pregunta antes. Cada guardado se escribe entero o no se escribe: un corte a medias no estropea el archivo. Se abren bien los archivos venidos de Windows.", note)
 
-H1("6. Ejemplos incluidos")
+H1("7. Ejemplos incluidos")
 table([["Grupo", "Ejemplo", "Qué enseña"],
        ["Máquinas de estados", "Detector de 101 (Mealy)", "Tres estados, con solapamiento. Diseño: D1 = Q0·X', D0 = X, Z = Q1·X."],
        ["Máquinas de estados", "Detector de 101 (Moore)", "Cuatro estados; la salida llega un flanco después."],
@@ -229,16 +270,23 @@ table([["Grupo", "Ejemplo", "Qué enseña"],
        ["Circuitos combinacionales", "Semisumador", "XOR y AND; prueba la tabla de verdad."],
        ["Memorias", "ROM con la tabla de cuadrados", "ROM 4×4 y display de 7 segmentos."],
        ["Circuitos secuenciales", "Contador síncrono de 2 bits", "Biestables T y cronograma."],
-       ["Karnaugh", "Segmento «a» del display BCD", "Indiferencias: F = A + C + BD + B'D'."]], [0.25, 0.33, 0.42])
+       ["Karnaugh", "Segmento «a» del display BCD", "Indiferencias: F = A + C + BD + B'D'."],
+       ["Analógica", "Divisor de tensión", "Punto de trabajo: 10 V entre dos resistencias iguales dan 5 V."],
+       ["Analógica", "Filtro RC paso bajo", "Escalón (63 % en R·C = 1 ms) y Bode (corte en 159 Hz)."],
+       ["Analógica", "Rectificador de media onda con filtro", "Diodo, condensador y rizado."],
+       ["Analógica", "Amplificador en emisor común", "Polarización y ganancia de un transistor NPN."],
+       ["Analógica", "Amplificador inversor con operacional", "Ganancia −10; con más entrada, satura."],
+       ["Analógica", "RLC serie: resonancia", "Pico en 1/(2π√(LC)) = 1,59 kHz."]], [0.25, 0.33, 0.42])
 
-H1("7. Lo que todavía no hace")
-P("Esta versión es la <b>fase 1: la parte digital</b>. La pestaña Analógico no simula nada todavía. Queda para la fase 2:")
-for t in ["Editor de esquemas analógicos: resistencias, condensadores, bobinas, fuentes, diodos, transistores y operacionales.",
-          "Análisis de punto de trabajo, transitorio, barrido en continua y respuesta en frecuencia.",
-          "Abrir esquemas .asc y listas de conexiones .cir, e importar modelos .lib y .sub.",
-          "Instrumentos: osciloscopio, multímetro y diagrama de Bode."]:
+H1("8. Lo que todavía no hace")
+P("Para que no haya sorpresas, esto es lo que <b>no</b> hace esta versión:")
+for t in ["No abre archivos de otros simuladores (.asc de LTspice, .ms14 de Multisim). Sí entiende listas de conexiones escritas con las líneas del capítulo 5.",
+          "No trae bibliotecas de componentes comerciales (2N2222, 1N4148, TL081…): cada pieza usa un modelo sencillo con los parámetros que se ven. No lee archivos .lib ni subcircuitos (.subckt).",
+          "Los modelos son los de clase: diodo exponencial, transistor bipolar de Ebers-Moll, MOSFET cuadrático y operacional ideal con saturación. Sin capacidades internas, ruptura ni efectos de temperatura.",
+          "No hay transformadores, interruptores, potenciómetros, fuentes controladas, análisis de ruido, de Fourier ni paramétrico.",
+          "El paso de tiempo es fijo (mil puntos por simulación): para ver bien una señal, simula solo unos pocos periodos.",
+          "En la parte digital los cables son de un bit (no hay buses), no hay subcircuitos; y en toda la app falta deshacer."]:
     story.append(Paragraph(t, step, bulletText="•"))
-P("En la parte digital, por ahora los cables son de un bit (no hay buses), no se pueden hacer subcircuitos y no hay deshacer.", body)
 
 doc = Doc(os.path.join(HERE, "JeraSim - Manual de uso.pdf"), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=20 * mm, bottomMargin=17 * mm, title="JeraSim - Manual de uso", author="JeraSim")
 frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="f")

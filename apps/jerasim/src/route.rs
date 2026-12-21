@@ -11,7 +11,10 @@ pub struct Job {
     /// Which output the wire carries: wires of the same net may share cells.
     pub net: u32,
     pub from: Cell,
+    /// The way the wire leaves each pin: 0 right, 1 left, 2 down, 3 up.
+    pub from_dir: u8,
     pub to: Cell,
+    pub to_dir: u8,
 }
 
 #[derive(Default, Clone, Debug)]
@@ -69,7 +72,8 @@ pub fn route(obstacles: &[(i32, i32, i32, i32)], jobs: &[Job]) -> Routed {
     let mut used = vec![[0u32; 2]; w * h];
     // The cell in front of every pin belongs to its wire.
     for j in jobs {
-        for c in [(j.from.0 + 1, j.from.1), (j.to.0 - 1, j.to.1)] {
+        let (f, t) = (DIRS[j.from_dir as usize % 4], DIRS[j.to_dir as usize % 4]);
+        for c in [(j.from.0 + f.0, j.from.1 + f.1), (j.to.0 + t.0, j.to.1 + t.1)] {
             if inside(c) && used[idx(c)][0] == 0 {
                 used[idx(c)][0] = j.net + 1;
             }
@@ -88,9 +92,9 @@ pub fn route(obstacles: &[(i32, i32, i32, i32)], jobs: &[Job]) -> Routed {
         let mut best = vec![u32::MAX; w * h * 4];
         let mut came = vec![u32::MAX; w * h * 4];
         let mut heap = BinaryHeap::new();
-        let start = idx(j.from) * 4;
+        let start = idx(j.from) * 4 + j.from_dir as usize % 4;
         best[start] = 0;
-        heap.push((std::cmp::Reverse(guess(j.from)), 0u32, j.from, 0usize));
+        heap.push((std::cmp::Reverse(guess(j.from)), 0u32, j.from, j.from_dir as usize % 4));
         let mut goal = None;
         while let Some((_, cost, cell, dir)) = heap.pop() {
             let state = idx(cell) * 4 + dir;
@@ -102,8 +106,8 @@ pub fn route(obstacles: &[(i32, i32, i32, i32)], jobs: &[Job]) -> Routed {
                 break;
             }
             for (nd, d) in DIRS.iter().enumerate() {
-                // No turning back; out of the pin only to the right.
-                if nd == (dir ^ 1) || (cell == j.from && nd != 0) {
+                // No turning back; out of the pin only the way it points.
+                if (nd == (dir ^ 1) && cell != j.from) || (cell == j.from && nd != j.from_dir as usize % 4) {
                     continue;
                 }
                 let next = (cell.0 + d.0, cell.1 + d.1);
@@ -112,7 +116,7 @@ pub fn route(obstacles: &[(i32, i32, i32, i32)], jobs: &[Job]) -> Routed {
                 }
                 let ni = idx(next);
                 if next == j.to {
-                    if nd != 0 {
+                    if nd != (j.to_dir as usize % 4) ^ 1 {
                         continue;
                     }
                 } else if blocked[ni] {
@@ -219,24 +223,33 @@ mod tests {
     #[test]
     fn goes_around_parts_and_enters_from_the_left() {
         // A part in the way between the output at (0,0) and the input at (20,0).
-        let r = route(&[(8, -3, 12, 3)], &[Job { net: 0, from: (0, 0), to: (20, 0) }]);
+        let r = route(&[(8, -3, 12, 3)], &[Job { net: 0, from_dir: 0, to_dir: 1, from: (0, 0), to: (20, 0) }]);
         let path = cells(&r.paths[0]);
         assert_eq!((path[0], path[1]), ((0, 0), (1, 0)));
         assert_eq!(path[path.len() - 2], (19, 0));
         assert!(path.iter().all(|c| !(c.0 >= 8 && c.0 <= 12 && c.1 >= -3 && c.1 <= 3)));
         // Straight when nothing is in the way; back to the left when the input is behind.
-        assert_eq!(route(&[], &[Job { net: 0, from: (0, 0), to: (9, 0) }]).paths[0], vec![(0, 0), (9, 0)]);
-        let back = route(&[], &[Job { net: 0, from: (10, 0), to: (0, 4) }]);
+        assert_eq!(route(&[], &[Job { net: 0, from_dir: 0, to_dir: 1, from: (0, 0), to: (9, 0) }]).paths[0], vec![(0, 0), (9, 0)]);
+        let back = route(&[], &[Job { net: 0, from_dir: 0, to_dir: 1, from: (10, 0), to: (0, 4) }]);
         assert_eq!(cells(&back.paths[0])[1], (11, 0));
+    }
+
+    #[test]
+    fn leaves_and_arrives_the_way_the_pins_point() {
+        // Out upwards from (0,0), into a pin at (6,0) that points down.
+        let r = route(&[], &[Job { net: 0, from: (0, 0), from_dir: 3, to: (6, 0), to_dir: 2 }]);
+        let path = cells(&r.paths[0]);
+        assert_eq!(path[1], (0, -1));
+        assert_eq!(path[path.len() - 2], (6, 1));
     }
 
     #[test]
     fn one_output_shares_its_way_and_others_never_overlap() {
         let jobs = [
-            Job { net: 0, from: (0, 0), to: (20, -4) },
-            Job { net: 0, from: (0, 0), to: (20, 6) },
-            Job { net: 1, from: (0, 2), to: (20, -2) },
-            Job { net: 1, from: (0, 2), to: (20, 8) },
+            Job { net: 0, from_dir: 0, to_dir: 1, from: (0, 0), to: (20, -4) },
+            Job { net: 0, from_dir: 0, to_dir: 1, from: (0, 0), to: (20, 6) },
+            Job { net: 1, from_dir: 0, to_dir: 1, from: (0, 2), to: (20, -2) },
+            Job { net: 1, from_dir: 0, to_dir: 1, from: (0, 2), to: (20, 8) },
         ];
         let r = route(&[], &jobs);
         assert!(r.paths.iter().all(|p| !p.is_empty()));

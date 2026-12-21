@@ -1,0 +1,771 @@
+//! The analog page: the schematic drawn by touch (parts, wires from pin to pin), the analysis
+//! to run and its results (the operating point as a list, the rest as plots); and the same
+//! circuit written as a list of connections for those who prefer to type it.
+
+use crate::Env;
+use crate::route::{self, Job, Routed};
+use crate::theme::{Palette, SERIES, Skin};
+use crate::view::{self, View};
+use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use jerasim_engine::analog::format_value;
+use jerasim_engine::schematic::{AnKind, Output, Part, PartKind, Schematic, Trace};
+use jerasim_engine::{Project, spice};
+use std::hash::{Hash, Hasher};
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Sub {
+    #[default]
+    Sheet,
+    List,
+}
+
+pub struct AnalogUi {
+    sub: Sub,
+    view: View,
+    sel: Option<u32>,
+    wire_from: Option<(u32, u8)>,
+    routed: Option<(u64, Routed)>,
+    output: Option<Result<Output, String>>,
+    picker_open: bool,
+    pub fit: bool,
+}
+
+impl Default for AnalogUi {
+    fn default() -> Self {
+        AnalogUi { sub: Sub::Sheet, view: View::default(), sel: None, wire_from: None, routed: None, output: None, picker_open: false, fit: true }
+    }
+}
+
+const GRID: f32 = 10.0;
+
+fn origin(p: &Part) -> [f32; 2] {
+    [(p.pos[0] / GRID).round() * GRID, (p.pos[1] / GRID).round() * GRID]
+}
+
+fn cell(p: [f32; 2]) -> route::Cell {
+    ((p[0] / GRID).round() as i32, (p[1] / GRID).round() as i32)
+}
+
+/// Where a pin is on the sheet and the way a wire leaves it.
+fn pin_at(p: &Part, pin: usize) -> Option<([f32; 2], u8)> {
+    let pins = p.kind.pins();
+    let q = pins.get(pin)?;
+    let (o, t) = (origin(p), p.turned(q.at));
+    Some(([o[0] + t[0], o[1] + t[1]], p.turned_dir(q.dir)))
+}
+
+fn routes(s: &Schematic) -> Routed {
+    let obstacles: Vec<_> = s
+        .parts
+        .iter()
+        .map(|p| {
+            let (o, size) = (origin(p), p.size());
+            let (a, b) = (cell(o), cell([o[0] + size[0], o[1] + size[1]]));
+            (a.0, a.1, b.0, b.1)
+        })
+        .collect();
+    let nets = s.nets();
+    let jobs: Vec<Job> = s
+        .wires
+        .iter()
+        .map(|w| {
+            let net = nets.iter().find(|n| n.0 == w.a).map_or(0, |n| n.1) as u32;
+            let a = s.part(w.a.0).and_then(|p| pin_at(p, w.a.1 as usize));
+            let b = s.part(w.b.0).and_then(|p| pin_at(p, w.b.1 as usize));
+            match (a, b) {
+                (Some((pa, da)), Some((pb, db))) => Job { net, from: cell(pa), from_dir: da, to: cell(pb), to_dir: db },
+                _ => Job { net, from: (0, 0), from_dir: 0, to: (0, 0), to_dir: 1 },
+            }
+        })
+        .collect();
+    route::route(&obstacles, &jobs)
+}
+
+impl AnalogUi {
+    pub fn reset(&mut self) {
+        self.sel = None;
+        self.wire_from = None;
+        self.output = None;
+        self.fit = true;
+    }
+
+    /// Opens an inner page by name, or runs the analysis (the desktop preview uses it).
+    pub fn open_sub(&mut self, name: &str, project: &mut Project) {
+        match name {
+            "lista" => {
+                self.sub = Sub::List;
+                if project.netlist.trim().is_empty() {
+                    project.netlist = spice::EXAMPLE.to_string();
+                }
+                self.output = Some(spice::run(&project.netlist));
+            }
+            "bode" => {
+                project.analog.analysis.kind = AnKind::Ac;
+                self.output = Some(project.analog.run());
+            }
+            "op" => {
+                project.analog.analysis.kind = AnKind::Op;
+                self.output = Some(project.analog.run());
+            }
+            _ => self.output = Some(project.analog.run()),
+        }
+    }
+
+    fn add(&mut self, s: &mut Schematic, kind: PartKind, rect: Rect) {
+        let mut pos = self.view.centre(rect);
+        let n = s.parts.len() as f32;
+        pos[0] += (n % 5.0) * 20.0 - 40.0;
+        pos[1] += (n % 7.0) * 20.0 - 60.0;
+        self.sel = Some(s.add(kind, pos));
+        self.picker_open = false;
+    }
+
+    fn picker(&mut self, ui: &mut egui::Ui, s: &mut Schematic, rect: Rect) {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for (family, kinds) in PartKind::ALL {
+                egui::CollapsingHeader::new(family).default_open(true).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for k in kinds {
+                            if ui.button(k.title()).clicked() {
+                                self.add(s, *k, rect);
+                            }
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, project: &mut Project, env: &mut Env) {
+        let pal = env.pal;
+        let full = ui.available_rect_before_wrap();
+        let side = env.wide && env.skin == Skin::Banco && self.sub == Sub::Sheet;
+        egui::Panel::top("an_bar").frame(egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::symmetric(8, 4))).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (s, name) in [(Sub::Sheet, "Esquema"), (Sub::List, "Lista de conexiones")] {
+                    if ui.selectable_label(self.sub == s, name).clicked() && self.sub != s {
+                        self.sub = s;
+                        self.output = None;
+                        if s == Sub::List && project.netlist.trim().is_empty() {
+                            project.netlist = spice::EXAMPLE.to_string();
+                        }
+                    }
+                }
+                ui.separator();
+                if self.sub == Sub::List {
+                    if ui.button("▶ Simular").clicked() {
+                        self.output = Some(spice::run(&project.netlist));
+                    }
+                    ui.label(RichText::new("El análisis se elige con una línea: .op, .tran, .ac o .dc").color(pal.dim).small());
+                    return;
+                }
+                if !side && ui.button("+ Componente").clicked() {
+                    self.picker_open = !self.picker_open;
+                }
+                let a = &mut project.analog.analysis;
+                for (k, name) in
+                    [(AnKind::Op, "Punto de trabajo"), (AnKind::Tran, "Transitorio"), (AnKind::Ac, "Frecuencia"), (AnKind::Dc, "Barrido")]
+                {
+                    if ui.selectable_label(a.kind == k, name).clicked() {
+                        a.kind = k;
+                    }
+                }
+                let field = |ui: &mut egui::Ui, label: &str, text: &mut String| {
+                    ui.label(label);
+                    ui.add(egui::TextEdit::singleline(text).desired_width(54.0));
+                };
+                match a.kind {
+                    AnKind::Op => {}
+                    AnKind::Tran => field(ui, "hasta (s):", &mut a.stop),
+                    AnKind::Ac => {
+                        field(ui, "de (Hz):", &mut a.f1);
+                        field(ui, "a (Hz):", &mut a.f2);
+                    }
+                    AnKind::Dc => {
+                        field(ui, "fuente:", &mut a.source);
+                        field(ui, "de:", &mut a.from);
+                        field(ui, "a:", &mut a.to);
+                    }
+                }
+                if ui.button("▶ Simular").clicked() {
+                    self.output = Some(project.analog.run());
+                }
+                if ui.button("Encajar").clicked() {
+                    self.fit = true;
+                }
+            });
+        });
+
+        if self.output.is_some() {
+            let tall = (full.height() * 0.45).clamp(170.0, 420.0);
+            egui::Panel::bottom("an_out").resizable(true).default_size(tall).frame(egui::Frame::new().fill(pal.panel).inner_margin(6)).show(
+                ui,
+                |ui| {
+                    let mut close = false;
+                    ui.horizontal(|ui| {
+                        let title = match &self.output {
+                            Some(Ok(Output::Op { .. })) => "Punto de trabajo".to_string(),
+                            Some(Ok(Output::Plot { title, .. })) => title.clone(),
+                            _ => "Resultado".to_string(),
+                        };
+                        ui.label(RichText::new(title).strong());
+                        if ui.button("Cerrar").clicked() {
+                            close = true;
+                        }
+                    });
+                    match &self.output {
+                        Some(Err(e)) => {
+                            ui.colored_label(pal.error, format!("No se puede simular: {e}."));
+                        }
+                        Some(Ok(out)) => results(ui, pal, out),
+                        None => {}
+                    }
+                    if close {
+                        self.output = None;
+                    }
+                },
+            );
+        }
+
+        if self.sub == Sub::List {
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.panel).inner_margin(8)).show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.add(egui::TextEdit::multiline(&mut project.netlist).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY).desired_rows(12));
+                    ui.label(RichText::new("Una línea por componente: nombre, nudos y valor. La primera letra dice qué es: R, C, L, V (fuente de tensión), I (de corriente), D, Q (transistor bipolar), M (MOSFET). El nudo 0 es tierra. Las líneas que empiezan por * son comentarios.").color(pal.dim).small());
+                });
+            });
+            return;
+        }
+
+        let s = &mut project.analog;
+        egui::Panel::bottom("an_props").frame(egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::symmetric(8, 6))).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if let Some(from) = self.wire_from {
+                    let name =
+                        s.part(from.0).map(|p| if p.label.is_empty() { p.kind.title().to_string() } else { p.label.clone() }).unwrap_or_default();
+                    ui.colored_label(pal.accent, format!("Cable desde {name}: toca el otro terminal (o el mismo para quitarle los cables)"));
+                    if ui.button("Cancelar").clicked() {
+                        self.wire_from = None;
+                    }
+                    return;
+                }
+                let Some(id) = self.sel.filter(|id| s.part(*id).is_some()) else {
+                    ui.label(
+                        RichText::new("Toca un terminal y luego otro para unirlos. Toca una pieza para cambiar su valor o girarla.").color(pal.dim),
+                    );
+                    return;
+                };
+                let mut delete = false;
+                let mut unwire = false;
+                if let Some(p) = s.part_mut(id) {
+                    ui.label(RichText::new(p.kind.title()).strong());
+                    if p.kind != PartKind::Ground {
+                        ui.add(egui::TextEdit::singleline(&mut p.label).desired_width(46.0));
+                    }
+                    let names = p.kind.params();
+                    p.params.resize(names.len(), String::new());
+                    for (i, (name, _)) in names.iter().enumerate() {
+                        ui.label(format!("{name}:"));
+                        ui.add(egui::TextEdit::singleline(&mut p.params[i]).desired_width(58.0));
+                    }
+                    if ui.button("Girar").clicked() {
+                        p.rot = (p.rot + 1) % 4;
+                    }
+                    unwire = ui.button("Quitar cables").clicked();
+                    delete = ui.button("Borrar").clicked();
+                }
+                if unwire {
+                    s.wires.retain(|w| w.a.0 != id && w.b.0 != id);
+                }
+                if delete {
+                    s.remove(id);
+                    self.sel = None;
+                }
+            });
+        });
+
+        if side {
+            egui::Panel::left("an_parts").resizable(true).default_size(210.0).frame(egui::Frame::new().fill(pal.panel).inner_margin(6)).show(
+                ui,
+                |ui| {
+                    ui.label(RichText::new("Componentes").strong());
+                    self.picker(ui, s, full);
+                },
+            );
+        } else if self.picker_open {
+            let mut open = true;
+            egui::Window::new("Componentes analógicos").open(&mut open).collapsible(false).default_size([320.0, 420.0]).show(ui.ctx(), |ui| {
+                self.picker(ui, s, full);
+            });
+            self.picker_open &= open;
+        }
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.canvas)).show(ui, |ui| self.sheet(ui, s, env));
+    }
+
+    fn sheet(&mut self, ui: &mut egui::Ui, s: &mut Schematic, env: &mut Env) {
+        let pal = env.pal;
+        let rect = ui.available_rect_before_wrap();
+        let bg = ui.interact(rect, ui.scope_id().with("an_bg"), Sense::click_and_drag());
+        if self.fit && !s.parts.is_empty() {
+            let mut content = Rect::NOTHING;
+            for p in &s.parts {
+                let (o, size) = (origin(p), p.size());
+                content = content.union(Rect::from_min_size(Pos2::new(o[0], o[1]), Vec2::new(size[0], size[1])));
+            }
+            self.view.fit(rect, content.expand(40.0));
+        }
+        self.fit = false;
+        self.view.handle_zoom(ui, rect);
+        if bg.dragged() {
+            self.view.pan += bg.drag_delta();
+        }
+        if bg.clicked() {
+            self.sel = None;
+            self.wire_from = None;
+        }
+        let painter = ui.painter_at(rect);
+        view::grid(&painter, rect, &self.view, pal.grid, env.skin == Skin::Banco);
+        let z = self.view.zoom;
+        let view = self.view;
+        let to = |p: [f32; 2]| view.screen(rect.min, p);
+
+        // Wires.
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for p in &s.parts {
+            (p.id, format!("{:?}", p.kind), p.rot, cell(origin(p))).hash(&mut h);
+        }
+        for w in &s.wires {
+            (w.a, w.b).hash(&mut h);
+        }
+        let layout = h.finish();
+        if self.routed.as_ref().is_none_or(|r| r.0 != layout) {
+            self.routed = Some((layout, routes(s)));
+        }
+        let empty = Routed::default();
+        let routed = self.routed.as_ref().map(|r| &r.1).unwrap_or(&empty);
+        let wire = Stroke::new(1.9 * z.max(0.6), pal.wire);
+        let spot = |c: route::Cell| to([c.0 as f32 * GRID, c.1 as f32 * GRID]);
+        for (wi, w) in s.wires.iter().enumerate() {
+            let points: Vec<Pos2> = match routed.paths.get(wi).filter(|p| p.len() >= 2) {
+                Some(path) => path.iter().map(|p| spot(*p)).collect(),
+                None => {
+                    let a = s.part(w.a.0).and_then(|p| pin_at(p, w.a.1 as usize));
+                    let b = s.part(w.b.0).and_then(|p| pin_at(p, w.b.1 as usize));
+                    match (a, b) {
+                        (Some(a), Some(b)) => vec![to(a.0), to(b.0)],
+                        _ => continue,
+                    }
+                }
+            };
+            painter.add(egui::Shape::line(points, wire));
+        }
+        for (_, at) in &routed.joints {
+            painter.circle_filled(spot(*at), 4.0 * z.max(0.6), pal.wire);
+        }
+
+        // Parts.
+        let volts: &[((u32, u8), f64)] = match &self.output {
+            Some(Ok(Output::Op { pins, .. })) => pins,
+            _ => &[],
+        };
+        for i in 0..s.parts.len() {
+            let p = &s.parts[i];
+            let size = p.size();
+            let body = Rect::from_min_size(to(origin(p)), Vec2::new(size[0], size[1]) * z);
+            let resp = ui.interact(body, ui.scope_id().with(("an_part", p.id)), Sense::click_and_drag());
+            let selected = self.sel == Some(p.id);
+            draw_part(&painter, pal, p, &to, z, selected);
+            if p.kind == PartKind::Probe
+                && let Some((_, v)) = volts.iter().find(|v| v.0 == (p.id, 0))
+            {
+                painter.text(
+                    body.center_bottom() + Vec2::new(0.0, 3.0),
+                    Align2::CENTER_TOP,
+                    format_value(*v, "V"),
+                    FontId::proportional(12.0 * z.max(0.8)),
+                    pal.ok,
+                );
+            }
+            if resp.dragged() {
+                let d = resp.drag_delta() / z;
+                let p = &mut s.parts[i];
+                p.pos[0] += d.x;
+                p.pos[1] += d.y;
+            }
+            if resp.drag_stopped() {
+                let p = &mut s.parts[i];
+                p.pos = origin(p);
+            }
+            if resp.clicked() {
+                self.sel = Some(s.parts[i].id);
+            }
+        }
+
+        // Terminals, on top so they take the touch.
+        let reach = if env.touch { 14.0 } else { 9.0 };
+        let mut connect = None;
+        let mut unwire = None;
+        let pointer = ui.input(|i| i.pointer.latest_pos());
+        for p in &s.parts {
+            for pin in 0..p.kind.pins().len() {
+                let Some((at, _)) = pin_at(p, pin) else { continue };
+                let at = to(at);
+                let me = (p.id, pin as u8);
+                let resp = ui.interact(
+                    Rect::from_center_size(at, Vec2::splat(2.0 * reach)),
+                    ui.scope_id().with(("an_pin", p.id, pin)),
+                    Sense::click_and_drag(),
+                );
+                let active = self.wire_from == Some(me);
+                painter.circle_filled(at, if active { 6.0 } else { 3.2 } * z.max(0.7), if active { pal.accent } else { pal.part });
+                if self.wire_from.is_some() && !active {
+                    painter.circle_stroke(at, 7.0 * z.max(0.7), Stroke::new(1.3, pal.accent));
+                }
+                if resp.clicked() {
+                    match self.wire_from {
+                        Some(from) if from == me => {
+                            unwire = Some(me);
+                            self.wire_from = None;
+                        }
+                        Some(from) => connect = Some((from, me)),
+                        None => self.wire_from = Some(me),
+                    }
+                }
+                if resp.drag_started() {
+                    self.wire_from = Some(me);
+                }
+                if resp.drag_stopped()
+                    && let Some(end) = pointer
+                {
+                    let target = s
+                        .parts
+                        .iter()
+                        .flat_map(|q| (0..q.kind.pins().len()).map(move |k| (q, k)))
+                        .find(|(q, k)| (q.id, *k as u8) != me && pin_at(q, *k).is_some_and(|x| to(x.0).distance(end) < reach + 6.0));
+                    if let Some((q, k)) = target {
+                        connect = Some((me, (q.id, k as u8)));
+                    }
+                    self.wire_from = None;
+                }
+            }
+        }
+        if let (Some(from), Some(at)) = (self.wire_from, pointer)
+            && let Some((a, _)) = s.part(from.0).and_then(|p| pin_at(p, from.1 as usize))
+            && rect.contains(at)
+        {
+            painter.line_segment([to(a), at], Stroke::new(1.5, pal.accent));
+            ui.ctx().request_repaint();
+        }
+        if let Some((a, b)) = connect {
+            s.connect(a, b);
+            self.wire_from = None;
+        }
+        if let Some(pin) = unwire {
+            s.wires.retain(|w| w.a != pin && w.b != pin);
+        }
+        if s.parts.is_empty() {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "Añade componentes (no olvides la tierra), o abre un ejemplo.",
+                FontId::proportional(16.0),
+                pal.dim,
+            );
+        }
+    }
+}
+
+/// The operating point as a list; any other analysis as plots, one for each unit.
+fn results(ui: &mut egui::Ui, pal: &Palette, out: &Output) {
+    match out {
+        Output::Op { lines, .. } => {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (name, value) in lines {
+                        egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::symmetric(8, 4)).corner_radius(pal.rounding).show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(format!("{name} = {value}")).monospace()).wrap_mode(egui::TextWrapMode::Extend));
+                        });
+                    }
+                });
+            });
+        }
+        Output::Plot { x, x_name, x_unit, log_x, traces, phase, .. } => {
+            // Voltages, currents, and the phase: each in its own plot.
+            let mut groups: Vec<(&str, Vec<(usize, &Trace)>)> = Vec::new();
+            for (i, t) in traces.iter().enumerate() {
+                match groups.iter_mut().find(|g| g.0 == t.unit) {
+                    Some(g) => g.1.push((i, t)),
+                    None => groups.push((t.unit, vec![(i, t)])),
+                }
+            }
+            if !phase.is_empty() {
+                groups.push(("°", phase.iter().enumerate().collect()));
+            }
+            let each = ((ui.available_height() - 4.0) / groups.len().max(1) as f32).max(90.0);
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                for (unit, list) in &groups {
+                    plot(ui, pal, x, x_name, x_unit, *log_x, unit, list, each - 4.0);
+                }
+            });
+        }
+    }
+}
+
+/// Round numbers that cover lo..hi in about `n` steps.
+fn ticks(lo: f64, hi: f64, n: f64) -> Vec<f64> {
+    let raw = (hi - lo) / n;
+    let mag = 10f64.powf(raw.log10().floor());
+    let step = [1.0, 2.0, 5.0, 10.0].iter().map(|m| m * mag).find(|s| *s >= raw).unwrap_or(mag * 10.0);
+    let mut v = Vec::new();
+    let mut t = (lo / step).ceil() * step;
+    while t <= hi + step * 1e-9 && v.len() < 50 {
+        v.push(if t.abs() < step * 1e-9 { 0.0 } else { t });
+        t += step;
+    }
+    v
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plot(ui: &mut egui::Ui, pal: &Palette, x: &[f64], x_name: &str, x_unit: &str, log_x: bool, unit: &str, traces: &[(usize, &Trace)], height: f32) {
+    let (resp, painter) = ui.allocate_painter(Vec2::new(ui.available_width(), height), Sense::hover());
+    let area = Rect::from_min_max(resp.rect.min + Vec2::new(62.0, 6.0), resp.rect.max - Vec2::new(30.0, 20.0));
+    if x.len() < 2 || area.width() < 40.0 || area.height() < 30.0 {
+        return;
+    }
+    painter.rect_filled(area, 0.0, Color32::WHITE);
+    let fx = |v: f64| if log_x { v.max(1e-30).log10() } else { v };
+    let (x0, x1) = (fx(x[0]), fx(x[x.len() - 1]));
+    let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+    for (_, t) in traces {
+        for v in &t.y {
+            if v.is_finite() {
+                lo = lo.min(*v);
+                hi = hi.max(*v);
+            }
+        }
+    }
+    if lo > hi {
+        return;
+    }
+    let pad = if hi - lo < 1e-12 * (1.0 + hi.abs()) { hi.abs().max(1.0) * 0.1 } else { (hi - lo) * 0.06 };
+    let (lo, hi) = (lo - pad, hi + pad);
+    let px = |v: f64| area.min.x + ((fx(v) - x0) / (x1 - x0)) as f32 * area.width();
+    let py = |v: f64| area.max.y - ((v - lo) / (hi - lo)) as f32 * area.height();
+    let small = FontId::proportional(11.0);
+    let grid = Stroke::new(0.6, pal.grid);
+    let plain = unit == "dB" || unit == "°";
+    for t in ticks(lo, hi, (area.height() / 34.0).max(2.0) as f64) {
+        let y = py(t);
+        painter.line_segment([Pos2::new(area.min.x, y), Pos2::new(area.max.x, y)], grid);
+        let text = if plain { format!("{} {unit}", (t * 1000.0).round() / 1000.0) } else { format_value(t, unit) };
+        painter.text(Pos2::new(area.min.x - 4.0, y), Align2::RIGHT_CENTER, text, small.clone(), pal.dim);
+    }
+    let x_ticks: Vec<f64> = if log_x {
+        (x0.ceil() as i32..=x1.floor() as i32).map(|d| 10f64.powi(d)).collect()
+    } else {
+        ticks(x[0], x[x.len() - 1], (area.width() / 90.0).max(2.0) as f64)
+    };
+    for t in x_ticks {
+        let xp = px(t);
+        painter.line_segment([Pos2::new(xp, area.min.y), Pos2::new(xp, area.max.y)], grid);
+        painter.text(Pos2::new(xp, area.max.y + 3.0), Align2::CENTER_TOP, format_value(t, x_unit), small.clone(), pal.dim);
+    }
+    painter.rect_stroke(area, 0.0, Stroke::new(1.0, pal.dim), egui::StrokeKind::Middle);
+    let clip = painter.with_clip_rect(area);
+    for (i, t) in traces {
+        let points: Vec<Pos2> = x.iter().zip(&t.y).filter(|(_, v)| v.is_finite()).map(|(xv, v)| Pos2::new(px(*xv), py(*v))).collect();
+        clip.add(egui::Shape::line(points, Stroke::new(1.8, SERIES[i % SERIES.len()])));
+    }
+    // Under the finger: the values at that point.
+    let hover = ui.input(|i| i.pointer.latest_pos()).filter(|p| area.contains(*p)).map(|p| {
+        let target = x0 + ((p.x - area.min.x) / area.width()) as f64 * (x1 - x0);
+        let k = x.partition_point(|v| fx(*v) < target).min(x.len() - 1);
+        painter.line_segment([Pos2::new(px(x[k]), area.min.y), Pos2::new(px(x[k]), area.max.y)], Stroke::new(1.0, pal.dim));
+        k
+    });
+    let mut y = area.min.y + 4.0;
+    if let Some(k) = hover {
+        let text = format!("{x_name} = {}", format_value(x[k], x_unit));
+        let g = painter.layout_no_wrap(text, small.clone(), pal.text);
+        let r = Rect::from_min_size(Pos2::new(area.max.x - g.size().x - 10.0, y), g.size() + Vec2::new(6.0, 2.0));
+        painter.rect_filled(r, 2.0, Color32::from_white_alpha(225));
+        painter.galley(r.min + Vec2::new(3.0, 1.0), g, pal.text);
+        y += 15.0;
+    }
+    for (i, t) in traces {
+        let color = SERIES[i % SERIES.len()];
+        let text = match hover.and_then(|k| t.y.get(k)) {
+            Some(v) if plain => format!("{}: {:.2} {unit}", t.name, v),
+            Some(v) => format!("{}: {}", t.name, format_value(*v, unit)),
+            None => t.name.clone(),
+        };
+        let g = painter.layout_no_wrap(text, small.clone(), color);
+        let r = Rect::from_min_size(Pos2::new(area.max.x - g.size().x - 10.0, y), g.size() + Vec2::new(6.0, 2.0));
+        painter.rect_filled(r, 2.0, Color32::from_white_alpha(225));
+        painter.galley(r.min + Vec2::new(3.0, 1.0), g, color);
+        y += 15.0;
+    }
+    if hover.is_some() {
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Draws a part with its usual symbol. Points are given on the part before turning it.
+fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32; 2]) -> Pos2, z: f32, selected: bool) {
+    let o = origin(p);
+    let m = |x: f32, y: f32| {
+        let t = p.turned([x, y]);
+        to([o[0] + t[0], o[1] + t[1]])
+    };
+    let color = if selected { pal.accent } else { pal.part };
+    let stroke = Stroke::new(if selected { 2.4 } else { 1.7 } * z.max(0.6), color);
+    let line = |pts: &[(f32, f32)]| {
+        painter.add(egui::Shape::line(pts.iter().map(|q| m(q.0, q.1)).collect(), stroke));
+    };
+    let circle = |x: f32, y: f32, r: f32| {
+        painter.circle_filled(m(x, y), r * z, pal.part_fill);
+        painter.circle_stroke(m(x, y), r * z, stroke);
+    };
+    let filled = |pts: &[(f32, f32)]| {
+        painter.add(egui::Shape::convex_polygon(pts.iter().map(|q| m(q.0, q.1)).collect(), color, Stroke::NONE));
+    };
+    let font = FontId::proportional(12.0 * z.max(0.75));
+    let text = |x: f32, y: f32, s: &str| {
+        painter.text(m(x, y), Align2::CENTER_CENTER, s, font.clone(), pal.text);
+    };
+    use PartKind as K;
+    match p.kind {
+        K::Ground => {
+            line(&[(20.0, 0.0), (20.0, 8.0)]);
+            line(&[(6.0, 8.0), (34.0, 8.0)]);
+            line(&[(12.0, 13.0), (28.0, 13.0)]);
+            line(&[(17.0, 18.0), (23.0, 18.0)]);
+        }
+        K::Resistor => line(&[
+            (0.0, 10.0),
+            (12.0, 10.0),
+            (15.0, 3.0),
+            (21.0, 17.0),
+            (27.0, 3.0),
+            (33.0, 17.0),
+            (39.0, 3.0),
+            (45.0, 17.0),
+            (48.0, 10.0),
+            (60.0, 10.0),
+        ]),
+        K::Capacitor => {
+            line(&[(0.0, 10.0), (26.0, 10.0)]);
+            line(&[(26.0, 0.0), (26.0, 20.0)]);
+            line(&[(34.0, 0.0), (34.0, 20.0)]);
+            line(&[(34.0, 10.0), (60.0, 10.0)]);
+        }
+        K::Inductor => {
+            let mut pts = vec![(0.0, 10.0), (10.0, 10.0)];
+            for bump in 0..4 {
+                for s in 1..=8 {
+                    let a = std::f32::consts::PI * s as f32 / 8.0;
+                    pts.push((15.0 + 10.0 * bump as f32 - 5.0 * a.cos(), 10.0 - 6.0 * a.sin()));
+                }
+            }
+            pts.push((60.0, 10.0));
+            line(&pts);
+        }
+        K::Diode | K::Led => {
+            line(&[(0.0, 10.0), (20.0, 10.0)]);
+            line(&[(20.0, 2.0), (20.0, 18.0), (40.0, 10.0), (20.0, 2.0)]);
+            line(&[(40.0, 2.0), (40.0, 18.0)]);
+            line(&[(40.0, 10.0), (60.0, 10.0)]);
+            if p.kind == K::Led {
+                line(&[(30.0, 0.0), (36.0, -7.0)]);
+                line(&[(38.0, 0.0), (44.0, -7.0)]);
+            }
+        }
+        K::Vdc | K::Vsine | K::Vpulse | K::Idc => {
+            line(&[(20.0, 0.0), (20.0, 12.0)]);
+            line(&[(20.0, 48.0), (20.0, 60.0)]);
+            circle(20.0, 30.0, 18.0);
+            match p.kind {
+                K::Vdc => {
+                    text(20.0, 21.0, "+");
+                    text(20.0, 39.0, "−");
+                }
+                K::Vsine => {
+                    let pts: Vec<(f32, f32)> =
+                        (0..=16).map(|s| (10.0 + 20.0 * s as f32 / 16.0, 30.0 - 7.0 * (std::f32::consts::TAU * s as f32 / 16.0).sin())).collect();
+                    line(&pts);
+                    text(31.0, 17.0, "+");
+                }
+                K::Vpulse => {
+                    line(&[(9.0, 36.0), (14.0, 36.0), (14.0, 24.0), (22.0, 24.0), (22.0, 36.0), (30.0, 36.0), (30.0, 24.0)]);
+                    text(31.0, 16.0, "+");
+                }
+                _ => {
+                    line(&[(20.0, 42.0), (20.0, 22.0)]);
+                    filled(&[(20.0, 17.0), (15.0, 26.0), (25.0, 26.0)]);
+                }
+            }
+        }
+        K::Npn | K::Pnp => {
+            line(&[(0.0, 30.0), (14.0, 30.0)]);
+            line(&[(14.0, 16.0), (14.0, 44.0)]);
+            line(&[(14.0, 24.0), (30.0, 12.0), (30.0, 0.0)]);
+            line(&[(14.0, 36.0), (30.0, 48.0), (30.0, 60.0)]);
+            if p.kind == K::Npn {
+                filled(&[(30.0, 48.0), (21.0, 46.0), (25.0, 39.5)]);
+            } else {
+                filled(&[(16.0, 37.5), (25.0, 39.5), (21.0, 46.0)]);
+            }
+        }
+        K::Nmos | K::Pmos => {
+            line(&[(0.0, 30.0), (10.0, 30.0)]);
+            line(&[(10.0, 17.0), (10.0, 43.0)]);
+            line(&[(16.0, 13.0), (16.0, 47.0)]);
+            line(&[(16.0, 18.0), (30.0, 18.0), (30.0, 0.0)]);
+            line(&[(16.0, 42.0), (30.0, 42.0), (30.0, 60.0)]);
+            line(&[(16.0, 30.0), (30.0, 30.0), (30.0, 42.0)]);
+            if p.kind == K::Nmos {
+                filled(&[(17.0, 30.0), (25.0, 26.0), (25.0, 34.0)]);
+            } else {
+                filled(&[(29.0, 30.0), (21.0, 26.0), (21.0, 34.0)]);
+            }
+        }
+        K::OpAmp => {
+            painter.add(egui::Shape::convex_polygon(vec![m(10.0, 4.0), m(10.0, 76.0), m(70.0, 40.0)], pal.part_fill, stroke));
+            line(&[(0.0, 20.0), (10.0, 20.0)]);
+            line(&[(0.0, 60.0), (10.0, 60.0)]);
+            line(&[(70.0, 40.0), (80.0, 40.0)]);
+            text(19.0, 20.0, "−");
+            text(19.0, 60.0, "+");
+        }
+        K::Probe => {
+            line(&[(0.0, 10.0), (8.0, 10.0)]);
+            painter.add(egui::Shape::convex_polygon(
+                vec![m(8.0, 10.0), m(15.0, 2.0), m(40.0, 2.0), m(40.0, 18.0), m(15.0, 18.0)],
+                pal.ok.gamma_multiply(0.18),
+                Stroke::new(stroke.width, if selected { pal.accent } else { pal.ok }),
+            ));
+            text(27.0, 10.0, &p.label);
+        }
+        K::Ammeter => {
+            line(&[(0.0, 20.0), (6.0, 20.0)]);
+            line(&[(34.0, 20.0), (40.0, 20.0)]);
+            circle(20.0, 20.0, 14.0);
+            text(20.0, 20.0, "A");
+        }
+    }
+    // The name and the value, beside the part where they do not cover its pins.
+    if !matches!(p.kind, K::Ground | K::Probe) {
+        let size = p.size();
+        let body = Rect::from_min_size(to(o), Vec2::new(size[0], size[1]) * z);
+        let summary = p.summary();
+        let above =
+            p.kind == K::OpAmp || (matches!(p.kind, K::Resistor | K::Capacitor | K::Inductor | K::Diode | K::Led | K::Ammeter) && size[0] > size[1]);
+        if above {
+            painter.text(body.center_top() - Vec2::new(0.0, 2.0), Align2::CENTER_BOTTOM, &p.label, font.clone(), pal.text);
+            painter.text(body.center_bottom() + Vec2::new(0.0, 2.0), Align2::CENTER_TOP, summary, font, pal.dim);
+        } else {
+            painter.text(body.right_center() + Vec2::new(4.0, -8.0 * z.max(0.75)), Align2::LEFT_CENTER, &p.label, font.clone(), pal.text);
+            painter.text(body.right_center() + Vec2::new(4.0, 8.0 * z.max(0.75)), Align2::LEFT_CENTER, summary, font, pal.dim);
+        }
+    }
+}

@@ -2,9 +2,12 @@
 //! (`logic`), Moore and Mealy machines down to their circuit (`fsm`) and the simulation of logic
 //! circuits with memories (`circuit`). A project file (`.jsim`) holds one of each.
 
+pub mod analog;
 pub mod circuit;
 pub mod fsm;
 pub mod logic;
+pub mod schematic;
+pub mod spice;
 
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +20,7 @@ pub enum Tool {
     Circuit,
     Fsm,
     Kmap,
+    Analog,
 }
 
 /// A Karnaugh map being worked on: its variables (the first is the most significant bit) and
@@ -59,6 +63,11 @@ pub struct Project {
     pub fsm: fsm::Fsm,
     #[serde(default)]
     pub kmap: KmapDoc,
+    #[serde(default)]
+    pub analog: schematic::Schematic,
+    /// The circuit written as a list of connections, for those who prefer it to the drawing.
+    #[serde(default)]
+    pub netlist: String,
 }
 
 impl Project {
@@ -71,6 +80,7 @@ impl Project {
             serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("el archivo no es un proyecto de JeraSim ({e})"))?;
         p.kmap.fix();
         p.circuit.prune();
+        p.analog.prune();
         let n = p.fsm.states.len();
         p.fsm.transitions.retain(|t| t.from < n && t.to < n);
         p.fsm.initial = p.fsm.initial.min(n.saturating_sub(1));
@@ -180,5 +190,8 @@ pub fn examples() -> Vec<(&'static str, Project)> {
         "Karnaugh",
         Project { name: "Segmento «a» del display BCD (con indiferencias)".into(), tool: Tool::Kmap, kmap: k, ..Default::default() },
     ));
+    for (name, analog) in schematic::examples() {
+        out.push(("Analógica", Project { name: name.into(), tool: Tool::Analog, analog, ..Default::default() }));
+    }
     out
 }

@@ -238,3 +238,217 @@ fn projects_survive_saving_and_opening() {
     }
     assert!(Project::from_json("hola").is_err());
 }
+
+// ---------------------------------------------------------------- analog
+
+use jerasim_engine::analog::{Elem, Netlist, Wave, format_value, parse_value};
+use jerasim_engine::schematic::{AnKind, Output};
+use jerasim_engine::spice;
+
+fn close(a: f64, b: f64, tol: f64) -> bool {
+    (a - b).abs() <= tol
+}
+
+fn analog(name: &str) -> jerasim_engine::schematic::Schematic {
+    example(name).analog
+}
+
+fn trace<'a>(out: &'a Output, name: &str) -> (&'a [f64], &'a [f64]) {
+    match out {
+        Output::Plot { x, traces, .. } => (x, &traces.iter().find(|t| t.name == name).expect(name).y),
+        _ => panic!("not a plot"),
+    }
+}
+
+fn volts(text: &str) -> f64 {
+    parse_value(&text.replace(' ', "")).unwrap()
+}
+
+#[test]
+fn values_as_engineers_write_them() {
+    for (text, v) in [
+        ("4.7k", 4700.0),
+        ("100n", 1e-7),
+        ("2.2u", 2.2e-6),
+        ("1Meg", 1e6),
+        ("10m", 0.01),
+        ("3M", 3e6),
+        ("1e-14", 1e-14),
+        ("-5", -5.0),
+        ("0,5", 0.5),
+        ("10kΩ", 1e4),
+        ("47µ", 47e-6),
+    ] {
+        assert!(close(parse_value(text).unwrap() / v, 1.0, 1e-12), "{text}");
+    }
+    assert!(parse_value("k").is_none() && parse_value("").is_none());
+    assert_eq!(format_value(4700.0, "Ω"), "4.7 kΩ");
+    assert_eq!(format_value(-0.0123, "V"), "-12.3 mV");
+    assert_eq!(format_value(5.0, "V"), "5 V");
+}
+
+#[test]
+fn divider_and_superposition_by_hand() {
+    let Output::Op { lines, .. } = analog("Divisor").run().unwrap() else { panic!() };
+    assert_eq!(lines[0], ("V(sal)".to_string(), "5 V".to_string()));
+    assert!(lines.contains(&("I(V1)".to_string(), "5 mA".to_string())), "{lines:?}");
+    // 10 V through 1k and 2 mA into a node with 1k to ground: (10/1k + 2m) / (2/1k) = 6 V.
+    let net = Netlist {
+        nodes: 3,
+        elems: vec![
+            ("V1".into(), Elem::V { p: 1, n: 0, wave: Wave::Dc(10.0), ac: 0.0 }),
+            ("R1".into(), Elem::R { a: 1, b: 2, r: 1e3 }),
+            ("R2".into(), Elem::R { a: 2, b: 0, r: 1e3 }),
+            ("I1".into(), Elem::I { p: 0, n: 2, wave: Wave::Dc(2e-3) }),
+        ],
+    };
+    assert!(close(net.volt(&net.op().unwrap(), 2), 6.0, 1e-6));
+}
+
+#[test]
+fn rc_step_reaches_63_percent_at_one_time_constant() {
+    let mut s = analog("Filtro RC");
+    let out = s.run().unwrap();
+    let (t, v) = trace(&out, "V(sal)");
+    // R·C = 1 ms; the pulse is 5 V.
+    let k = t.iter().position(|x| *x >= 1e-3).unwrap();
+    assert!(close(v[k], 5.0 * (1.0 - (-t[k] / 1e-3_f64).exp()), 0.02), "{}", v[k]);
+    // Bode: −3 dB and −45° at 1/(2πRC) = 159 Hz, −20 dB per decade above.
+    s.analysis.kind = AnKind::Ac;
+    let Output::Plot { x, traces, phase, .. } = s.run().unwrap() else { panic!() };
+    let sal = traces.iter().position(|t| t.name == "V(sal)").unwrap();
+    let at = |f: f64| x.iter().position(|x| *x >= f).unwrap();
+    assert!(close(traces[sal].y[at(159.15)], -3.01, 0.2), "{}", traces[sal].y[at(159.15)]);
+    assert!(close(phase[sal].y[at(159.15)], -45.0, 2.0));
+    assert!(close(traces[sal].y[at(1e4)] - traces[sal].y[at(99e3)], 20.0, 0.6));
+}
+
+#[test]
+fn diode_and_rectifier() {
+    // 5 V, 1k and a diode: about 0.7 V across it, and Kirchhoff holds.
+    let net = Netlist {
+        nodes: 3,
+        elems: vec![
+            ("V1".into(), Elem::V { p: 1, n: 0, wave: Wave::Dc(5.0), ac: 0.0 }),
+            ("R1".into(), Elem::R { a: 1, b: 2, r: 1e3 }),
+            ("D1".into(), Elem::D { a: 2, k: 0, is: 1e-14, n: 1.0 }),
+        ],
+    };
+    let x = net.op().unwrap();
+    let vd = net.volt(&x, 2);
+    assert!(vd > 0.6 && vd < 0.75, "{vd}");
+    assert!(close(net.current(&x, 1).unwrap(), net.current(&x, 2).unwrap(), 1e-8));
+    // Rectifier: the output stays near the peak less a diode drop, with ripple, never negative.
+    let out = analog("Rectificador").run().unwrap();
+    let (t, v) = trace(&out, "V(sal)");
+    let late: Vec<f64> = t.iter().zip(v).filter(|(t, _)| **t > 0.03).map(|(_, v)| *v).collect();
+    let (lo, hi) = (late.iter().cloned().fold(f64::MAX, f64::min), late.iter().cloned().fold(f64::MIN, f64::max));
+    assert!(hi > 9.0 && hi < 9.6 && lo > 7.0 && lo < hi - 0.5, "{lo} {hi}");
+    assert!(v.iter().all(|v| *v > -0.01));
+}
+
+#[test]
+fn transistor_amplifiers() {
+    // Common emitter, the bias by hand: Vth = 12·10/57 = 2.1 V, Rth = 8.25k,
+    // Ie ≈ (Vth − 0.65)/(1k + Rth/101) ≈ 1.34 mA → Vc ≈ 12 − 4.7k·1.33m ≈ 5.75 V.
+    let mut s = analog("emisor común");
+    s.analysis.kind = AnKind::Op;
+    let Output::Op { lines, .. } = s.run().unwrap() else { panic!() };
+    let vc = volts(&lines.iter().find(|l| l.0 == "V(sal)").unwrap().1);
+    assert!(close(vc, 5.75, 0.4), "{vc}");
+    // Gain about −gm·Rc ≈ −240: 10 mV in, a few volts of swing out, inverted.
+    s.analysis.kind = AnKind::Tran;
+    let out = s.run().unwrap();
+    let (_, vo) = trace(&out, "V(sal)");
+    let (_, vi) = trace(&out, "V(ent)");
+    let n = vo.len();
+    let swing = vo[n / 2..].iter().cloned().fold(f64::MIN, f64::max) - vo[n / 2..].iter().cloned().fold(f64::MAX, f64::min);
+    assert!(swing > 2.5 && swing < 6.0, "{swing}");
+    let k = (n / 2..n).max_by(|a, b| vi[*a].total_cmp(&vi[*b])).unwrap();
+    assert!(vo[k] < vc - 1.0, "inverts");
+    // MOSFET in saturation: Id = Kp/2·(Vgs − Vt)² = 1m·(3 − 1)² = 4 mA → Vd = 10 − 1k·4m = 6 V.
+    let net = Netlist {
+        nodes: 4,
+        elems: vec![
+            ("VDD".into(), Elem::V { p: 1, n: 0, wave: Wave::Dc(10.0), ac: 0.0 }),
+            ("VG".into(), Elem::V { p: 2, n: 0, wave: Wave::Dc(3.0), ac: 0.0 }),
+            ("RD".into(), Elem::R { a: 1, b: 3, r: 1e3 }),
+            ("M1".into(), Elem::Mos { d: 3, g: 2, s: 0, pch: false, kp: 2e-3, vt: 1.0, lambda: 0.0 }),
+        ],
+    };
+    assert!(close(net.volt(&net.op().unwrap(), 3), 6.0, 1e-4));
+}
+
+#[test]
+fn opamp_inverts_with_gain_ten_and_saturates() {
+    let mut s = analog("inversor con operacional");
+    let out = s.run().unwrap();
+    let (_, vo) = trace(&out, "V(sal)");
+    let (_, vi) = trace(&out, "V(ent)");
+    for k in (0..vo.len()).step_by(37) {
+        assert!(close(vo[k], -10.0 * vi[k], 0.02), "{} {}", vo[k], vi[k]);
+    }
+    // 2 V in would ask for −20 V: it stays at the −13 V rail.
+    s.parts.iter_mut().find(|p| p.label == "V1").unwrap().params[0] = "2".into();
+    let out = s.run().unwrap();
+    let (_, vo) = trace(&out, "V(sal)");
+    let min = vo.iter().cloned().fold(f64::MAX, f64::min);
+    assert!(close(min, -13.0, 0.05), "{min}");
+}
+
+#[test]
+fn rlc_resonates_where_it_should() {
+    // f0 = 1/(2π√(LC)) = 1591.5 Hz; at resonance all the source falls on the resistor (0 dB, 0°).
+    let Output::Plot { x, traces, phase, .. } = analog("RLC").run().unwrap() else { panic!() };
+    let k = (0..x.len()).max_by(|a, b| traces[0].y[*a].total_cmp(&traces[0].y[*b])).unwrap();
+    assert!(close(x[k], 1591.5, 40.0), "{}", x[k]);
+    assert!(close(traces[0].y[k], 0.0, 0.2) && close(phase[0].y[k], 0.0, 12.0));
+    // In time: an LC with no loss keeps swinging at that frequency, without fading.
+    let step = Wave::Pulse { v1: 0.0, v2: 1e-3, delay: 0.0, rise: 1e-6, fall: 1e-6, width: 1.0, period: 0.0 };
+    let net = Netlist {
+        nodes: 2,
+        elems: vec![
+            ("C1".into(), Elem::C { a: 1, b: 0, c: 1e-6 }),
+            ("L1".into(), Elem::L { a: 1, b: 0, l: 10e-3 }),
+            ("I1".into(), Elem::I { p: 0, n: 1, wave: step }),
+        ],
+    };
+    let sweep = net.tran(5e-3, 2000).unwrap();
+    let v: Vec<f64> = sweep.sol.iter().map(|s| net.volt(s, 1)).collect();
+    let crossings = v.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+    assert!((7..=9).contains(&crossings), "{crossings}");
+    let peak = |r: std::ops::Range<usize>| v[r].iter().cloned().fold(f64::MIN, f64::max);
+    assert!(close(peak(0..500), peak(1500..2000), 0.02 * peak(0..500)));
+}
+
+#[test]
+fn lists_of_connections_are_read_and_run() {
+    let out = spice::run(spice::EXAMPLE).unwrap();
+    let (t, v) = trace(&out, "V(sal)");
+    let k = t.iter().position(|x| *x >= 1e-3).unwrap();
+    assert!(close(v[k], 3.16, 0.03));
+    // Models, continuation lines, comments and upper case.
+    let text = "* amplificador\nVCC vcc 0 DC 12\nVIN ent 0 SIN(0 10m 1k) AC 1\nC1 ent b 10u\nR1 vcc b 47k\nR2 b 0 10k\nRC vcc c 4.7k\nRE e 0 1k\nCE e 0 100u\nQ1 c b e BC\n.model BC NPN(BF=100\n+ IS=1e-14)\n.op\n.end\n";
+    let p = spice::parse(text).unwrap();
+    assert_eq!(p.net.elems.len(), 9);
+    assert!(matches!(p.net.elems[8].1, Elem::Bjt { pnp: false, bf, .. } if bf == 100.0));
+    let Output::Op { lines, .. } = spice::run(text).unwrap() else { panic!() };
+    let vc = volts(&lines.iter().find(|l| l.0 == "V(c)").unwrap().1);
+    assert!(close(vc, 5.75, 0.4), "{vc}");
+    let dc = spice::run("V1 a 0 0\nR1 a b 1k\nD1 b 0\n.dc V1 0 5 0.1").unwrap();
+    let (x, vb) = trace(&dc, "V(b)");
+    assert!(close(x[x.len() - 1], 5.0, 1e-9) && vb[vb.len() - 1] > 0.6 && vb[vb.len() - 1] < 0.75 && close(vb[10], x[10], 1e-3));
+    assert!(spice::parse("X1 a b c").unwrap_err().contains("línea 1"));
+    assert!(spice::run("R1 a 0 abc").is_err());
+}
+
+#[test]
+fn a_schematic_needs_a_ground_and_good_values() {
+    let mut s = analog("Divisor");
+    s.parts.iter_mut().find(|p| p.label == "R1").unwrap().params[0] = "mil".into();
+    assert!(s.run().unwrap_err().contains("R1"));
+    let mut s = analog("Divisor");
+    let g = s.parts.iter().find(|p| p.label.is_empty()).unwrap().id;
+    s.remove(g);
+    assert!(s.run().unwrap_err().contains("tierra"));
+}
