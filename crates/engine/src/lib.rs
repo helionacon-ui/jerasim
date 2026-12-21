@@ -370,9 +370,12 @@ pub struct Guide {
 /// For each example (by the start of its name): subject, repository of its guide, page, topic.
 const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
     ("Divisor de tensión", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-02.html", "T2 Circuitos de corriente continua"),
+    ("Multímetro: resistencia equivalente", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-02.html", "T2 Circuitos de corriente continua"),
     ("Divisor de corriente", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-02.html", "T2 Circuitos de corriente continua"),
     ("Método de nudos", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-03.html", "T3 Teoremas fundamentales en continua"),
     ("RLC serie", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-05.html", "T5 R, L y C en alterna"),
+    ("Potencia en alterna", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-06.html", "T6 Potencia en corriente alterna"),
+    ("Laboratorio: filtro RC", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-08.html", "T8 Régimen transitorio"),
     ("Filtro RC", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-08.html", "T8 Régimen transitorio"),
     ("Circuito RL", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-08.html", "T8 Régimen transitorio"),
     ("Curva característica del diodo", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-12.html", "T12 Elementos no lineales"),
@@ -431,6 +434,7 @@ const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
     ("Integrador", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-03.html", "T3 Aplicaciones lineales del operacional"),
     ("Comparador con histéresis", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-04.html", "T4 Aplicaciones no lineales"),
     ("Operacional real", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-05.html", "T5 El amplificador operacional real"),
+    ("Analizador de Bode", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-06.html", "T6 Diagramas de Bode y filtros"),
     ("Filtro activo paso bajo", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-06.html", "T6 Diagramas de Bode y filtros"),
     (
         "Amplificador en emisor común",

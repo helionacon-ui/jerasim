@@ -20,9 +20,12 @@ abren los mismos archivos.
   MOSFET y operacionales, con una biblioteca de modelos (1N4148, 2N2222, BC547, TL081…). Punto
   de trabajo, transitorio con paso variable, Bode y barrido. Gráficas con cursor conjunto,
   cursores A/B, medidas y espectro. Sondas de tensión, diferencial y amperímetro.
+- **Instrumentos** como aparatos: generador de funciones, multímetro (V, A y ohmios, continua y
+  alterna), osciloscopio de dos canales con disparo y modo XY, analizador de Bode y vatímetro
+  con factor de potencia.
 - **Listas de conexiones** al estilo SPICE (`.model`, `.subckt`, `K`, `E`, `G`, `X`), y apertura
   de esquemas `.asc` (convertidos a lista), listas `.cir` y modelos `.lib`.
-- **Ejemplos por asignatura** (41): siguen los temas de los Apuntes de Análisis de circuitos,
+- **Ejemplos por asignatura** (45): siguen los temas de los Apuntes de Análisis de circuitos,
   Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación
   electrónica, Electrónica digital y Regulación automática, con enlace a la guía de cada tema.
 - **Edición**: deshacer/rehacer, selección múltiple (tocando o con recuadro), mover en grupo,

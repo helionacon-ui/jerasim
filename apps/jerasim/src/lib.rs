@@ -789,6 +789,10 @@ const HELP: &[(&str, &str)] = &[
         "Esquema: añade piezas, tócalas para cambiar su valor (4.7k, 100n, 2.2u, 1Meg) o girarlas, y une terminales tocando uno y luego otro. Hace falta una Tierra. Las sondas dicen qué tensiones se miden; el amperímetro, qué corrientes. Elige el análisis (punto de trabajo, transitorio, frecuencia o barrido) y pulsa Simular. En las gráficas, pasa el dedo para leer los valores. Lista de conexiones: el mismo circuito escrito línea a línea (R1 ent sal 1k), con .op, .tran, .ac o .dc.",
     ),
     (
+        "Instrumentos",
+        "Generador de funciones, multímetro, osciloscopio, analizador de Bode y vatímetro se cablean como una pieza más. El multímetro va en paralelo para tensión y en serie para corriente, y enseña el número en su pantalla al simular. Selecciona el osciloscopio y pulsa «Ver pantalla»: tiene tiempo por división, voltios por división, disparo y modo XY. El vatímetro lleva la corriente en serie (I+, I-) y la tensión en paralelo (V+, V-). En el tiempo leen la segunda mitad de lo simulado: simula varios periodos.",
+    ),
+    (
         "Ejemplos",
         "Los ejemplos van por asignatura y por tema, en el orden de los Apuntes: Análisis de circuitos, Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación electrónica, Electrónica digital y Regulación automática. Junto a cada tema, «Guía» abre su página (pide la contraseña de los Apuntes).",
     ),

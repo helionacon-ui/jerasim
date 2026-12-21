@@ -36,6 +36,16 @@ pub enum PartKind {
     ProbeDiff,
     /// Measures and plots the current through it.
     Ammeter,
+    /// Function generator: a source that gives a sine, a square or a triangle.
+    Generator,
+    /// Multimeter: voltage, current or resistance between its two leads, as one number.
+    Multimeter,
+    /// Oscilloscope with two channels, each against ground.
+    Scope,
+    /// Bode analyser: the gain and phase from its input lead to its output lead.
+    BodeMeter,
+    /// Wattmeter: the power that goes through, from a voltage and a current.
+    Wattmeter,
 }
 
 /// A pin of a part: where it is on the part (in sheet units, before turning it) and the way a
@@ -47,7 +57,7 @@ pub struct Pin {
 }
 
 impl PartKind {
-    pub const ALL: [(&'static str, &'static [PartKind]); 6] = [
+    pub const ALL: [(&'static str, &'static [PartKind]); 7] = [
         (
             "Básicos",
             &[
@@ -66,6 +76,7 @@ impl PartKind {
         ("Diodos", &[PartKind::Diode, PartKind::Zener, PartKind::Led]),
         ("Transistores y amplificadores", &[PartKind::Npn, PartKind::Pnp, PartKind::Nmos, PartKind::Pmos, PartKind::OpAmp]),
         ("Medida", &[PartKind::Probe, PartKind::ProbeDiff, PartKind::Ammeter]),
+        ("Instrumentos", &[PartKind::Generator, PartKind::Multimeter, PartKind::Scope, PartKind::BodeMeter, PartKind::Wattmeter]),
     ];
 
     /// The kind of library model that fits this part, if any.
@@ -109,6 +120,11 @@ impl PartKind {
             PartKind::Probe => "Sonda de tensión",
             PartKind::ProbeDiff => "Sonda diferencial (entre dos puntos)",
             PartKind::Ammeter => "Amperímetro",
+            PartKind::Generator => "Generador de funciones",
+            PartKind::Multimeter => "Multímetro",
+            PartKind::Scope => "Osciloscopio",
+            PartKind::BodeMeter => "Analizador de Bode",
+            PartKind::Wattmeter => "Vatímetro",
         }
     }
 
@@ -133,13 +149,40 @@ impl PartKind {
             PartKind::Label => "N",
             PartKind::Probe | PartKind::ProbeDiff => "S",
             PartKind::Ammeter => "A",
+            PartKind::Generator => "GF",
+            PartKind::Multimeter => "MM",
+            PartKind::Scope => "OSC",
+            PartKind::BodeMeter => "AB",
+            PartKind::Wattmeter => "W",
         }
     }
 
     /// Its parameters: name and value to start with.
     pub fn params(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            PartKind::Ground | PartKind::Label | PartKind::Probe | PartKind::ProbeDiff | PartKind::Ammeter => &[],
+            PartKind::Ground
+            | PartKind::Label
+            | PartKind::Probe
+            | PartKind::ProbeDiff
+            | PartKind::Ammeter
+            | PartKind::BodeMeter
+            | PartKind::Wattmeter => &[],
+            PartKind::Generator => &[
+                ("Forma (1 seno, 2 cuadrada, 3 triangular)", "1"),
+                ("Amplitud (V)", "1"),
+                ("Frecuencia (Hz)", "1k"),
+                ("Continua (V)", "0"),
+                ("Ciclo de trabajo (%)", "50"),
+            ],
+            PartKind::Multimeter => &[("Modo (1 V continua, 2 V alterna, 3 A continua, 4 A alterna, 5 ohmios)", "1")],
+            PartKind::Scope => &[
+                ("Tiempo por división (s, 0 = automático)", "0"),
+                ("V/div canal A (0 = automático)", "0"),
+                ("V/div canal B (0 = automático)", "0"),
+                ("Disparo (0 no, 1 subida, 2 bajada)", "1"),
+                ("Nivel de disparo (V)", "0"),
+                ("Modo XY (0 no, 1 sí)", "0"),
+            ],
             PartKind::Resistor => &[("Resistencia (Ω)", "1k")],
             PartKind::Capacitor => &[("Capacidad (F)", "1u")],
             PartKind::Inductor => &[("Inductancia (H)", "10m")],
@@ -180,6 +223,8 @@ impl PartKind {
             PartKind::Probe | PartKind::Label => [40.0, 20.0],
             PartKind::ProbeDiff => [40.0, 60.0],
             PartKind::Ammeter => [40.0, 40.0],
+            PartKind::Generator | PartKind::Multimeter => [60.0, 60.0],
+            PartKind::Scope | PartKind::BodeMeter | PartKind::Wattmeter => [80.0, 60.0],
         }
     }
 
@@ -199,6 +244,11 @@ impl PartKind {
             PartKind::Probe | PartKind::Label => vec![p("", 0.0, 10.0, 1)],
             PartKind::ProbeDiff => vec![p("+", 0.0, 10.0, 1), p("-", 0.0, 50.0, 1)],
             PartKind::Ammeter => vec![p("+", 0.0, 20.0, 1), p("-", 40.0, 20.0, 0)],
+            PartKind::Generator => vec![p("+", 30.0, 0.0, 3), p("-", 30.0, 60.0, 2)],
+            PartKind::Multimeter => vec![p("+", 10.0, 60.0, 2), p("-", 50.0, 60.0, 2)],
+            PartKind::Scope => vec![p("A", 0.0, 20.0, 1), p("B", 0.0, 40.0, 1)],
+            PartKind::BodeMeter => vec![p("ent", 0.0, 20.0, 1), p("sal", 0.0, 40.0, 1)],
+            PartKind::Wattmeter => vec![p("V+", 20.0, 60.0, 2), p("V-", 60.0, 60.0, 2), p("I+", 0.0, 20.0, 1), p("I-", 80.0, 20.0, 0)],
         }
     }
 }
@@ -261,6 +311,22 @@ impl Part {
                 }
             }
             PartKind::Vcvs | PartKind::Vccs => format!("×{}", get(0)),
+            PartKind::Generator => {
+                let shape = match get(0).trim() {
+                    "2" => "cuadrada",
+                    "3" => "triangular",
+                    _ => "seno",
+                };
+                format!("{shape} {} / {}", get(1), get(2))
+            }
+            PartKind::Multimeter => match get(0).trim() {
+                "2" => "V alterna",
+                "3" => "A continua",
+                "4" => "A alterna",
+                "5" => "ohmios",
+                _ => "V continua",
+            }
+            .into(),
             PartKind::Vpulse => format!("{}-{} / {}", get(0), get(1), get(2)),
             PartKind::Npn | PartKind::Pnp if self.model.is_empty() => format!("β={}", get(0)),
             _ if !self.model.is_empty() => self.model.clone(),
@@ -352,6 +418,10 @@ pub struct Built {
     pub probes: Vec<(String, usize, usize)>,
     pub meters: Vec<(String, usize)>,
     pub node_names: Vec<String>,
+    /// Bode analysers: name, input node and output node.
+    pub ratios: Vec<(String, usize, usize)>,
+    /// Wattmeters: name, the two nodes of the voltage and the element with the current.
+    pub watts: Vec<(String, usize, usize, usize)>,
 }
 
 impl Schematic {
@@ -485,7 +555,8 @@ impl Schematic {
         let node = |id: u32, pin: u8| pin_node.iter().find(|n| n.0 == (id, pin)).map(|n| n.1).unwrap_or(0);
         let mut net = Netlist { nodes: ids.len() + 1, elems: Vec::new() };
         let mut node_names: Vec<String> = (0..net.nodes).map(|i| if i == 0 { "0".into() } else { format!("N{i}") }).collect();
-        let (mut probes, mut meters) = (Vec::new(), Vec::new());
+        let (mut probes, mut meters, mut ratios, mut watts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let wired = |id: u32, pin: u8| self.wires.iter().any(|w| w.a == (id, pin) || w.b == (id, pin));
         for p in &self.parts {
             let n = |pin: u8| node(p.id, pin);
             let v = |i: usize| p.value(i);
@@ -549,20 +620,70 @@ impl Schematic {
                     continue;
                 }
                 PartKind::Ammeter => Elem::V { p: n(0), n: n(1), wave: Wave::Dc(0.0), ac: 0.0 },
+                PartKind::Generator => {
+                    let (amp, freq, offset) = (v(1)?, positive(2)?, v(3)?);
+                    let wave = match v(0)? as i64 {
+                        2 => {
+                            let duty = (v(4)? / 100.0).clamp(0.01, 0.99);
+                            let (period, edge) = (1.0 / freq, 1e-3 / freq);
+                            Wave::Pulse {
+                                v1: offset - amp,
+                                v2: offset + amp,
+                                delay: 0.0,
+                                rise: edge,
+                                fall: edge,
+                                width: duty * period - edge,
+                                period,
+                            }
+                        }
+                        3 => Wave::Triangle { amp, freq, offset },
+                        _ => Wave::Sine { amp, freq, offset },
+                    };
+                    Elem::V { p: n(0), n: n(1), wave, ac: 1.0 }
+                }
+                PartKind::Multimeter => match v(0)? as i64 {
+                    3 | 4 => Elem::V { p: n(0), n: n(1), wave: Wave::Dc(0.0), ac: 0.0 },
+                    mode => {
+                        probes.push((p.label.clone(), n(0), n(1)));
+                        if mode != 5 {
+                            continue;
+                        }
+                        // An ohmmeter pushes a known current and reads the voltage it makes.
+                        Elem::I { p: n(1), n: n(0), wave: Wave::Dc(OHM_TEST) }
+                    }
+                },
+                PartKind::Scope => {
+                    for (pin, channel) in [(0, "A"), (1, "B")] {
+                        if wired(p.id, pin) {
+                            probes.push((format!("{}.{channel}", p.label), n(pin), 0));
+                        }
+                    }
+                    continue;
+                }
+                PartKind::BodeMeter => {
+                    ratios.push((p.label.clone(), n(0), n(1)));
+                    continue;
+                }
+                PartKind::Wattmeter => {
+                    watts.push((p.label.clone(), n(0), n(1), net.elems.len()));
+                    Elem::V { p: n(2), n: n(3), wave: Wave::Dc(0.0), ac: 0.0 }
+                }
             };
-            if matches!(p.kind, PartKind::Ammeter) {
+            if matches!(p.kind, PartKind::Ammeter | PartKind::Multimeter) && matches!(elem, Elem::V { .. }) {
                 meters.push((p.label.clone(), net.elems.len()));
             }
             net.elems.push((p.label.clone(), elem));
         }
         // With no sine or pulse source, the first source is the input of the frequency analysis.
         if !net.elems.iter().any(|(_, e)| matches!(e, Elem::V { ac, .. } if *ac != 0.0))
-            && let Some((_, Elem::V { ac, .. })) =
-                net.elems.iter_mut().find(|(name, e)| matches!(e, Elem::V { .. }) && !meters.iter().any(|m| m.0 == *name))
+            && let Some((_, Elem::V { ac, .. })) = net
+                .elems
+                .iter_mut()
+                .find(|(name, e)| matches!(e, Elem::V { .. }) && !meters.iter().any(|m| m.0 == *name) && !watts.iter().any(|w| w.0 == *name))
         {
             *ac = 1.0;
         }
-        Ok(Built { net, pin_node, probes, meters, node_names })
+        Ok(Built { net, pin_node, probes, meters, node_names, ratios, watts })
     }
 
     /// Runs the analysis chosen.
@@ -571,7 +692,8 @@ impl Schematic {
         let a = &self.analysis;
         let num = |text: &str, what: &str| parse_value(text).ok_or_else(|| format!("«{text}» no es un valor válido para {what}"));
         // What gets plotted: the probes and the ammeters; without probes, every node.
-        let nodes: Vec<(String, usize, usize)> = if b.probes.is_empty() {
+        // A Bode analyser on its own is enough to say what to plot.
+        let nodes: Vec<(String, usize, usize)> = if b.probes.is_empty() && !(a.kind == AnKind::Ac && !b.ratios.is_empty()) {
             (1..b.net.nodes).filter(|i| !b.node_names[*i].is_empty()).map(|i| (b.node_names[i].clone(), i, 0)).take(8).collect()
         } else {
             b.probes.clone()
@@ -592,6 +714,13 @@ impl Schematic {
                     y: sweep.sol.iter().map(|s| -b.net.current(s, *e).unwrap_or(0.0)).collect(),
                 });
             }
+            for (name, p, n, e) in &b.watts {
+                let volts: Vec<f64> = sweep.sol.iter().map(|s| b.net.volt(s, *p) - b.net.volt(s, *n)).collect();
+                let amps: Vec<f64> = sweep.sol.iter().map(|s| -b.net.current(s, *e).unwrap_or(0.0)).collect();
+                traces.push(Trace { name: format!("P({name})"), unit: "W", y: volts.iter().zip(&amps).map(|(v, i)| v * i).collect() });
+                traces.push(Trace { name: format!("V({name})"), unit: "V", y: volts });
+                traces.push(Trace { name: format!("I({name})"), unit: "A", y: amps });
+            }
             traces
         };
         match a.kind {
@@ -600,11 +729,15 @@ impl Schematic {
                 let mut lines: Vec<(String, String)> =
                     nodes.iter().map(|(name, n, r)| (format!("V({name})"), format_value(b.net.volt(&x, *n) - b.net.volt(&x, *r), "V"))).collect();
                 for (k, (name, e)) in b.net.elems.iter().enumerate() {
-                    let meter = b.meters.iter().any(|m| m.1 == k);
+                    let meter = b.meters.iter().any(|m| m.1 == k) || b.watts.iter().any(|w| w.3 == k);
                     if let Some(i) = b.net.current(&x, k).filter(|_| !matches!(e, Elem::I { .. }) && !name.contains('.')) {
                         // An ammeter reads the current that goes in by its + pin.
                         lines.push((format!("I({name})"), format_value(if meter { -i } else { i }, "A")));
                     }
+                }
+                for (name, p, n, e) in &b.watts {
+                    let power = (b.net.volt(&x, *p) - b.net.volt(&x, *n)) * -b.net.current(&x, *e).unwrap_or(0.0);
+                    lines.push((format!("P({name})"), format_value(power, "W")));
                 }
                 let pins = b.pin_node.iter().map(|(pin, n)| (*pin, b.net.volt(&x, *n))).collect();
                 Ok(Output::Op { lines, pins })
@@ -645,7 +778,7 @@ impl Schematic {
                     crate::analog::C64::new(a.re - c.re, a.im - c.im)
                 };
                 let ac = b.net.ac(num(&a.f1, "la frecuencia inicial")?, num(&a.f2, "la frecuencia final")?, 241)?;
-                let traces = nodes
+                let mut traces: Vec<Trace> = nodes
                     .iter()
                     .map(|(name, n, r)| Trace {
                         name: format!("V({name})"),
@@ -653,7 +786,7 @@ impl Schematic {
                         y: ac.sol.iter().map(|s| 20.0 * diff(s, *n, *r).abs().max(1e-12).log10()).collect(),
                     })
                     .collect();
-                let phase = nodes
+                let mut phase: Vec<Trace> = nodes
                     .iter()
                     .map(|(name, n, r)| Trace {
                         name: format!("V({name})"),
@@ -661,6 +794,20 @@ impl Schematic {
                         y: unwrap_phase(ac.sol.iter().map(|s| diff(s, *n, *r).deg())),
                     })
                     .collect();
+                // A Bode analyser gives the output over the input, whatever the source is.
+                for (name, input, output) in &b.ratios {
+                    let (num, den) = (|s: &[crate::analog::C64]| diff(s, *output, 0), |s: &[crate::analog::C64]| diff(s, *input, 0));
+                    traces.push(Trace {
+                        name: format!("{name} (sal/ent)"),
+                        unit: "dB",
+                        y: ac.sol.iter().map(|s| 20.0 * (num(s).abs().max(1e-12) / den(s).abs().max(1e-12)).log10()).collect(),
+                    });
+                    phase.push(Trace {
+                        name: format!("{name} (sal/ent)"),
+                        unit: "°",
+                        y: unwrap_phase(ac.sol.iter().map(|s| num(s).deg() - den(s).deg())),
+                    });
+                }
                 Ok(Output::Plot {
                     title: "Respuesta en frecuencia (Bode)".into(),
                     x_name: "f".into(),
@@ -672,6 +819,101 @@ impl Schematic {
                 })
             }
         }
+    }
+}
+
+/// The number in a text made by `format_value` («4.7 kΩ»).
+fn unformat(text: &str) -> Option<f64> {
+    let (number, unit) = text.split_once(' ')?;
+    let scale = match unit.chars().next() {
+        Some('G') => 1e9,
+        Some('M') => 1e6,
+        Some('k') => 1e3,
+        Some('m') => 1e-3,
+        Some('µ') => 1e-6,
+        Some('n') => 1e-9,
+        Some('p') => 1e-12,
+        _ => 1.0,
+    };
+    number.parse::<f64>().ok().map(|v| v * scale)
+}
+
+/// The part of a signal an instrument reads: the second half of what was simulated, so the
+/// start-up has passed, cut to whole periods when the signal repeats.
+fn settled<'a>(x: &'a [f64], y: &'a [f64]) -> (&'a [f64], &'a [f64]) {
+    if x.len() < 8 || x.len() != y.len() {
+        return (x, y);
+    }
+    let from = x.partition_point(|t| *t < (x[0] + x[x.len() - 1]) / 2.0).min(x.len() - 4);
+    let (x, y) = (&x[from..], &y[from..]);
+    let span = x[x.len() - 1] - x[0];
+    match crate::analog::measure(x, y).and_then(|m| m.freq) {
+        Some(f) if (span * f).floor() >= 1.0 => {
+            let to = x.partition_point(|t| *t <= x[0] + (span * f + 1e-6).floor() / f).max(4);
+            (&x[..to], &y[..to])
+        }
+        _ => (x, y),
+    }
+}
+
+/// The current an ohmmeter pushes through what it measures.
+pub const OHM_TEST: f64 = 1e-3;
+
+/// What an instrument shows after a simulation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reading {
+    pub part: u32,
+    /// The big number, and smaller lines under it.
+    pub main: String,
+    pub more: Vec<String>,
+}
+
+impl Schematic {
+    /// What each multimeter and wattmeter reads in a result. Over time, «continua» is the
+    /// mean and «alterna» the RMS value of what is left without it, both over the settled part.
+    pub fn readings(&self, out: &Output) -> Vec<Reading> {
+        let mut all = Vec::new();
+        for p in &self.parts {
+            let value = |name: String| -> Option<(f64, f64)> {
+                match out {
+                    Output::Op { lines, .. } => lines.iter().find(|l| l.0 == name).and_then(|l| unformat(&l.1)).map(|v| (v, 0.0)),
+                    Output::Plot { x, traces, x_unit: "s", .. } => {
+                        let (x, y) = settled(x, &traces.iter().find(|t| t.name == name)?.y);
+                        let m = crate::analog::measure(x, y)?;
+                        Some((m.mean, (m.rms * m.rms - m.mean * m.mean).max(0.0).sqrt()))
+                    }
+                    _ => None,
+                }
+            };
+            let reading = match p.kind {
+                PartKind::Multimeter => {
+                    let mode = p.params.first().and_then(|t| parse_value(t)).unwrap_or(1.0) as i64;
+                    let name = if matches!(mode, 3 | 4) { format!("I({})", p.label) } else { format!("V({})", p.label) };
+                    value(name).map(|(dc, ac)| match mode {
+                        2 => format_value(ac, "V"),
+                        3 => format_value(dc, "A"),
+                        4 => format_value(ac, "A"),
+                        5 => format_value(dc / OHM_TEST, "Ω"),
+                        _ => format_value(dc, "V"),
+                    })
+                }
+                .map(|main| Reading { part: p.id, main, more: Vec::new() }),
+                PartKind::Wattmeter => value(format!("P({})", p.label)).map(|(power, _)| {
+                    let mut more = Vec::new();
+                    if let (Some((vdc, vac)), Some((idc, iac))) = (value(format!("V({})", p.label)), value(format!("I({})", p.label))) {
+                        let apparent = (vdc * vdc + vac * vac).sqrt() * (idc * idc + iac * iac).sqrt();
+                        if matches!(out, Output::Plot { .. }) && apparent > 1e-15 {
+                            more.push(format!("S = {}", format_value(apparent, "VA")));
+                            more.push(format!("fp = {:.3}", (power / apparent).clamp(-1.0, 1.0)));
+                        }
+                    }
+                    Reading { part: p.id, main: format_value(power, "W"), more }
+                }),
+                _ => None,
+            };
+            all.extend(reading);
+        }
+        all
     }
 }
 
@@ -939,6 +1181,53 @@ impl Draw {
 fn more_examples() -> Vec<(&'static str, Schematic)> {
     use PartKind as K;
     let mut out = Vec::new();
+
+    // The bench of the lab: a square wave into an RC, both sides on the oscilloscope.
+    let mut d = Draw::new();
+    let fg = d.part(K::Generator, 40.0, 110.0, 0, &["2", "1", "1k", "0", "50"]);
+    let r = d.part(K::Resistor, 150.0, 50.0, 0, &["1k"]);
+    let c = d.part(K::Capacitor, 270.0, 130.0, 1, &["100n"]);
+    let osc = d.part(K::Scope, 380.0, 120.0, 0, &[]);
+    d.wires(&[((fg, 0), (r, 0)), ((r, 1), (c, 0)), ((osc, 0), (fg, 0)), ((osc, 1), (c, 0))]);
+    d.ground(160.0, 260.0, &[(fg, 1), (c, 1)]);
+    out.push(("Laboratorio: filtro RC con generador y osciloscopio", d.done(AnKind::Tran, |a| a.stop = "3m".into())));
+
+    // Equivalent resistance with the ohmmeter: 1k + (2k || 2k) = 2k.
+    let mut d = Draw::new();
+    let mm = d.part(K::Multimeter, 40.0, 40.0, 0, &["5"]);
+    let r1 = d.part(K::Resistor, 150.0, 130.0, 0, &["1k"]);
+    let r2 = d.part(K::Resistor, 260.0, 190.0, 1, &["2k"]);
+    let r3 = d.part(K::Resistor, 340.0, 190.0, 1, &["2k"]);
+    d.wires(&[((mm, 0), (r1, 0)), ((r1, 1), (r2, 0)), ((r1, 1), (r3, 0))]);
+    d.ground(200.0, 300.0, &[(mm, 1), (r2, 1), (r3, 1)]);
+    out.push(("Multímetro: resistencia equivalente", d.done(AnKind::Op, |_| {})));
+
+    // Power in AC: 230 V on 100 Ω + j100 Ω. P = 264.5 W, S = 374 VA, power factor 0.707.
+    let mut d = Draw::new();
+    let v = d.part(K::Vsine, 40.0, 130.0, 0, &["325.27", "50", "0"]);
+    let w = d.part(K::Wattmeter, 130.0, 40.0, 0, &[]);
+    let r = d.part(K::Resistor, 270.0, 50.0, 0, &["100"]);
+    let l = d.part(K::Inductor, 390.0, 130.0, 1, &["318.31m"]);
+    let mm = d.part(K::Multimeter, 470.0, 110.0, 0, &["2"]);
+    d.wires(&[((v, 0), (w, 2)), ((w, 3), (r, 0)), ((r, 1), (l, 0)), ((w, 0), (w, 2)), ((mm, 0), (l, 0))]);
+    d.ground(250.0, 280.0, &[(v, 1), (l, 1), (w, 1), (mm, 1)]);
+    out.push(("Potencia en alterna: vatímetro en una carga RL", d.done(AnKind::Tran, |a| a.stop = "200m".into())));
+
+    // The Bode analyser on a low-pass: the corner is at 1/(2·pi·R·C) = 1.59 kHz.
+    let mut d = Draw::new();
+    let fg = d.part(K::Generator, 40.0, 110.0, 0, &["1", "5", "1k", "0", "50"]);
+    let r = d.part(K::Resistor, 150.0, 50.0, 0, &["1k"]);
+    let c = d.part(K::Capacitor, 270.0, 130.0, 1, &["100n"]);
+    let ab = d.part(K::BodeMeter, 380.0, 120.0, 0, &[]);
+    d.wires(&[((fg, 0), (r, 0)), ((r, 1), (c, 0)), ((ab, 0), (fg, 0)), ((ab, 1), (c, 0))]);
+    d.ground(160.0, 260.0, &[(fg, 1), (c, 1)]);
+    out.push((
+        "Analizador de Bode: paso bajo RC",
+        d.done(AnKind::Ac, |a| {
+            a.f1 = "10".into();
+            a.f2 = "1Meg".into();
+        }),
+    ));
 
     // Current divider: 6 mA between 1k and 2k.
     let mut d = Draw::new();

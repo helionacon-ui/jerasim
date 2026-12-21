@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 0.6 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 0.7 · digital y analógica")
 
 
 def page(c, doc):
@@ -259,6 +259,26 @@ table([["Familia", "Piezas", "Valores"],
        ["Diodos", "Diodo, Zener, LED", "Is, n y tensión de ruptura (Vz en el Zener)."],
        ["Transistores y amplificadores", "NPN, PNP, MOSFET de canal N y P, Amplificador operacional", "Bipolar: beta, Is y beta inversa. MOSFET: Kp, Vt y lambda. Operacional: ganancia, saturación y producto ganancia por ancho de banda (GBW)."],
        ["Medida", "Sonda de tensión, Sonda diferencial, Amperímetro", "La sonda mide respecto a tierra; la diferencial, entre sus dos terminales (+ y −). El amperímetro va en serie."]], [0.2, 0.34, 0.46])
+H2("Instrumentos")
+pic("an_osciloscopio", "El banco del laboratorio: un generador con onda cuadrada, un filtro RC y el osciloscopio con la entrada (A) y la salida (B).", 0.9)
+P("Además de las sondas hay cinco <b>aparatos</b> (familia «Instrumentos»). Se colocan y se cablean como cualquier pieza, y enseñan su lectura en su propia pantalla al simular.")
+table([["Aparato", "Cómo se conecta", "Qué da"],
+       ["Generador de funciones", "Terminales + y −, como una fuente.", "Seno, cuadrada o triangular (botones al seleccionarlo), con amplitud, frecuencia, continua y, en la cuadrada, ciclo de trabajo."],
+       ["Multímetro", "En paralelo para tensión; en serie para corriente; él solo sobre la red (sin fuentes) para ohmios.", "Un número en su pantalla. Modos: V continua, V alterna, A continua, A alterna y Ohmios."],
+       ["Osciloscopio", "Canales A y B, cada uno a un punto; miden respecto a tierra.", "Su pantalla, con «Ver pantalla»."],
+       ["Analizador de Bode", "«ent» a la entrada del circuito y «sal» a la salida.", "En el análisis de Frecuencia, la curva salida/entrada en dB y en grados, valga lo que valga la fuente."],
+       ["Vatímetro", "I+ e I− en serie con la carga; V+ y V− en paralelo con ella.", "Potencia media en vatios y, encima, la potencia aparente S y el factor de potencia."]], [0.2, 0.38, 0.42])
+H2("El osciloscopio")
+steps(["Une A (y B si quieres) a los puntos que quieres ver, selecciona el osciloscopio y pulsa <b>Ver pantalla</b>.",
+       "Pulsa <b>Simular en el tiempo</b> en su ventana (hace un análisis Transitorio con el tiempo «hasta» de la barra).",
+       "<b>Tiempo/div</b>, <b>A</b> y <b>B</b> son los mandos: − y + los mueven en pasos 1, 2, 5, 10; «auto» ajusta la escala a la señal. La pantalla tiene 10 divisiones de ancho y 8 de alto, con el cero en la línea central.",
+       "<b>Disparo</b>: la imagen empieza donde el canal A cruza el nivel elegido, subiendo o bajando (el triángulo de la izquierda marca el nivel). Con «no» empieza en el instante cero.",
+       "<b>XY</b>: el canal A mueve el punto en horizontal y el B en vertical (figuras de Lissajous, curvas características)."])
+P("Bajo la pantalla, cada canal dice su escala, el valor pico a pico, la media y la frecuencia. La ventana se puede mover y cerrar; la gráfica normal sigue debajo con sus cursores.", note)
+H2("Multímetro y vatímetro")
+pic("an_vatimetro", "230 V eficaces sobre 100 Ω en serie con una bobina de 100 Ω de reactancia: 264,5 W, 374 VA y factor de potencia 0,707. El multímetro, en V alterna, mide la bobina.", 0.9)
+P("En <b>Punto de trabajo</b> leen el valor de continua. En <b>Transitorio</b> leen la <b>segunda mitad</b> de lo simulado, para dejar pasar el arranque, y en periodos enteros si la señal se repite: «continua» es la media y «alterna» el valor eficaz de lo que queda al quitarla. Simula por tanto varios periodos (en el ejemplo, 200 ms para 50 Hz). En Frecuencia y Barrido no dan lectura.")
+P("El modo <b>Ohmios</b> inyecta 1 mA y mide la tensión que aparece: úsalo con el circuito sin fuentes, como un óhmetro de verdad. En una red con diodos o transistores el resultado depende de esa corriente de prueba.", note)
 H2("Biblioteca de modelos")
 P("Al seleccionar un diodo, un transistor o un operacional aparece el botón <b>Modelo</b>, que rellena sus valores con los de un componente real:")
 table([["Tipo", "Modelos"],
@@ -337,7 +357,7 @@ for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, 
           "No hay fuentes controladas por corriente (F, H), líneas de transmisión, ni análisis de ruido o paramétrico. En las listas no se admiten parámetros entre llaves ({R}) ni .param.",
           "No se pueden mezclar piezas digitales y analógicas en un mismo circuito: son dos pestañas separadas.",
           "Los buses son de 4 u 8 bits (no de un ancho cualquiera). Un bloque propio no se puede abrir para editarlo desde la hoja donde está puesto, ni pasar de un proyecto a otro: se vuelve a guardar desde su circuito. No hay texto libre en la hoja.",
-          "Los instrumentos son las sondas, el amperímetro y las gráficas con cursores y medidas; no hay un osciloscopio ni un multímetro como aparatos aparte."]:
+          "El osciloscopio tiene dos canales referidos a tierra (para una tensión entre dos puntos, usa la sonda diferencial) y enseña lo ya simulado: no corre en vivo. No hay analizador lógico, generador de palabras ni analizador de espectro como aparatos (el espectro está en las gráficas)."]:
     story.append(Paragraph(t, step, bulletText="•"))
 
 doc = Doc(os.path.join(HERE, "JeraSim - Manual de uso.pdf"), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=20 * mm, bottomMargin=17 * mm, title="JeraSim - Manual de uso", author="JeraSim")

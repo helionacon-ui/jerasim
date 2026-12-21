@@ -8,7 +8,7 @@ use crate::theme::{Palette, SERIES, Skin};
 use crate::view::{self, View};
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use jerasim_engine::analog::format_value;
-use jerasim_engine::schematic::{AnKind, Output, Part, PartKind, Schematic, Trace};
+use jerasim_engine::schematic::{AnKind, Output, Part, PartKind, Reading, Schematic, Trace};
 use jerasim_engine::{Project, spice};
 use std::hash::{Hash, Hasher};
 
@@ -32,6 +32,8 @@ pub struct AnalogUi {
     output: Option<Result<Output, String>>,
     picker_open: bool,
     plot_view: PlotView,
+    /// The oscilloscope whose screen is open.
+    scope: Option<u32>,
     pub fit: bool,
 }
 
@@ -49,6 +51,7 @@ impl Default for AnalogUi {
             output: None,
             picker_open: false,
             plot_view: PlotView::default(),
+            scope: None,
             fit: true,
         }
     }
@@ -124,6 +127,10 @@ impl AnalogUi {
             }
             "op" => {
                 project.analog.analysis.kind = AnKind::Op;
+                self.output = Some(project.analog.run());
+            }
+            "osciloscopio" => {
+                self.scope = project.analog.parts.iter().find(|p| p.kind == PartKind::Scope).map(|p| p.id);
                 self.output = Some(project.analog.run());
             }
             _ => self.output = Some(project.analog.run()),
@@ -321,9 +328,27 @@ impl AnalogUi {
                     }
                     let names = p.kind.params();
                     p.params.resize(names.len(), String::new());
-                    for (i, (name, _)) in names.iter().enumerate() {
-                        ui.label(format!("{name}:"));
-                        ui.add(egui::TextEdit::singleline(&mut p.params[i]).desired_width(58.0));
+                    // Instruments choose with buttons what other parts write as a number.
+                    let choices: &[&str] = match p.kind {
+                        PartKind::Generator => &["Seno", "Cuadrada", "Triangular"],
+                        PartKind::Multimeter => &["V continua", "V alterna", "A continua", "A alterna", "Ohmios"],
+                        _ => &[],
+                    };
+                    for (k, name) in choices.iter().enumerate() {
+                        let on = p.params[0].trim().parse::<usize>().unwrap_or(1) == k + 1;
+                        if ui.selectable_label(on, *name).clicked() {
+                            p.params[0] = (k + 1).to_string();
+                        }
+                    }
+                    if p.kind == PartKind::Scope {
+                        if ui.button("Ver pantalla").clicked() {
+                            self.scope = Some(id);
+                        }
+                    } else {
+                        for (i, (name, _)) in names.iter().enumerate().skip(usize::from(!choices.is_empty())) {
+                            ui.label(format!("{name}:"));
+                            ui.add(egui::TextEdit::singleline(&mut p.params[i]).desired_width(58.0));
+                        }
                     }
                     if let Some(kind) = p.kind.model_kind() {
                         let title = if p.model.is_empty() { "Modelo".to_string() } else { format!("Modelo: {}", p.model) };
@@ -395,7 +420,189 @@ impl AnalogUi {
             });
             self.picker_open &= open;
         }
+        self.scope_window(ui.ctx(), s, pal);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.canvas)).show(ui, |ui| self.sheet(ui, s, env));
+    }
+
+    /// The screen of the oscilloscope chosen, as a window over the sheet: what its two
+    /// channels saw in the last simulation in time, with its own scales and trigger.
+    fn scope_window(&mut self, ctx: &egui::Context, s: &mut Schematic, pal: &Palette) {
+        let Some(id) = self.scope else { return };
+        let Some(label) = s.part(id).filter(|p| p.kind == PartKind::Scope).map(|p| p.label.clone()) else {
+            self.scope = None;
+            return;
+        };
+        let (mut open, mut run) = (true, false);
+        egui::Window::new(format!("Osciloscopio {label}"))
+            .id(egui::Id::unique("an_scope"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([430.0, 430.0])
+            .default_pos(ctx.content_rect().right_top() + Vec2::new(-470.0, 110.0))
+            .show(ctx, |ui| {
+                let Some(p) = s.part_mut(id) else { return };
+                p.params.resize(p.kind.params().len(), "0".into());
+                let get = |p: &Part, i: usize| jerasim_engine::analog::parse_value(&p.params[i]).unwrap_or(0.0);
+                let signals: Option<(&[f64], Option<&Trace>, Option<&Trace>)> = match &self.output {
+                    Some(Ok(Output::Plot { x, traces, x_unit: "s", .. })) if x.len() > 2 => {
+                        let find = |ch: &str| traces.iter().find(|t| t.name == format!("V({label}.{ch})"));
+                        Some((x, find("A"), find("B")))
+                    }
+                    _ => None,
+                };
+                let side = (ui.available_width()).min(ui.available_height() * 1.1).clamp(220.0, 520.0);
+                let (resp, painter) = ui.allocate_painter(Vec2::new(side, side * 0.8), Sense::hover());
+                let screen = resp.rect;
+                painter.rect_filled(screen, 4.0, Color32::from_rgb(0x10, 0x16, 0x12));
+                let grid = Stroke::new(1.0, Color32::from_rgb(0x3a, 0x4a, 0x3e));
+                for k in 0..=10 {
+                    let x = screen.left() + screen.width() * k as f32 / 10.0;
+                    painter.line_segment(
+                        [Pos2::new(x, screen.top()), Pos2::new(x, screen.bottom())],
+                        if k == 5 { Stroke::new(1.6, grid.color) } else { grid },
+                    );
+                }
+                for k in 0..=8 {
+                    let y = screen.top() + screen.height() * k as f32 / 8.0;
+                    painter.line_segment(
+                        [Pos2::new(screen.left(), y), Pos2::new(screen.right(), y)],
+                        if k == 4 { Stroke::new(1.6, grid.color) } else { grid },
+                    );
+                }
+                let colors = [Color32::from_rgb(0xff, 0xd8, 0x40), Color32::from_rgb(0x40, 0xd8, 0xff)];
+                let mut status: String;
+                match signals {
+                    Some((x, a, b)) if a.is_some() || b.is_some() => {
+                        let span = x[x.len() - 1] - x[0];
+                        let volts_div = |t: Option<&Trace>, set: f64| {
+                            if set > 0.0 {
+                                return set;
+                            }
+                            let peak = t.map(|t| t.y.iter().fold(0.0f64, |m, v| m.max(v.abs()))).unwrap_or(0.0);
+                            // The smallest step of the knob that keeps the peak inside the four divisions.
+                            let fit = if peak > 0.0 { peak / 4.0 } else { 1.0 };
+                            [1.0, 2.0, 5.0, 10.0].iter().map(|m| m * 10f64.powf(fit.log10().floor())).find(|d| *d >= fit * 0.999).unwrap_or(fit)
+                        };
+                        let (va, vb) = (volts_div(a, get(p, 1)), volts_div(b, get(p, 2)));
+                        // The picture starts where channel A (or B alone) crosses the trigger level.
+                        let (edge, level) = (get(p, 3) as i64, get(p, 4));
+                        let start = a.or(b).filter(|_| edge != 0).and_then(|t| {
+                            (1..x.len())
+                                .find(|k| if edge == 2 { t.y[k - 1] > level && t.y[*k] <= level } else { t.y[k - 1] < level && t.y[*k] >= level })
+                        });
+                        let t0 = start.map(|k| x[k]).unwrap_or(x[0]);
+                        // On automatic, everything from the trigger to the end fills the screen.
+                        let time_div = if get(p, 0) > 0.0 { get(p, 0) } else { (x[x.len() - 1] - t0).max(span * 0.1) / 10.0 };
+                        let clip = painter.with_clip_rect(screen);
+                        let py = |v: f64, div: f64| screen.center().y - (v / div) as f32 * screen.height() / 8.0;
+                        if get(p, 5) != 0.0 {
+                            if let (Some(a), Some(b)) = (a, b) {
+                                let pts =
+                                    a.y.iter()
+                                        .zip(&b.y)
+                                        .map(|(u, v)| Pos2::new(screen.center().x + (u / va) as f32 * screen.width() / 10.0, py(*v, vb)))
+                                        .collect();
+                                clip.add(egui::Shape::line(pts, Stroke::new(1.6, colors[0])));
+                            }
+                            status = format!("XY   X (A): {}/div   Y (B): {}/div", format_value(va, "V"), format_value(vb, "V"));
+                        } else {
+                            for (t, div, color) in [(a, va, colors[0]), (b, vb, colors[1])] {
+                                let Some(t) = t else { continue };
+                                let pts = x
+                                    .iter()
+                                    .zip(&t.y)
+                                    .filter(|(time, _)| **time >= t0 && **time <= t0 + time_div * 10.0)
+                                    .map(|(time, v)| Pos2::new(screen.left() + ((time - t0) / time_div) as f32 * screen.width() / 10.0, py(*v, div)))
+                                    .collect();
+                                clip.add(egui::Shape::line(pts, Stroke::new(1.6, color)));
+                            }
+                            if edge != 0 && start.is_some() {
+                                let y = py(level, if a.is_some() { va } else { vb });
+                                clip.add(egui::Shape::convex_polygon(
+                                    vec![Pos2::new(screen.left(), y - 5.0), Pos2::new(screen.left() + 8.0, y), Pos2::new(screen.left(), y + 5.0)],
+                                    colors[usize::from(a.is_none())],
+                                    Stroke::NONE,
+                                ));
+                            }
+                            status = format!("Tiempo: {}/div", format_value(time_div, "s"));
+                            if edge != 0 && start.is_none() {
+                                status.push_str("   (sin disparo: la señal no cruza el nivel)");
+                            }
+                        }
+                        for (name, t, div, color) in [("A", a, va, colors[0]), ("B", b, vb, colors[1])] {
+                            let Some(t) = t else { continue };
+                            let mut text = format!("{name}: {}/div", format_value(div, "V"));
+                            if let Some(m) = jerasim_engine::analog::measure(x, &t.y) {
+                                let mean = if m.mean.abs() < 1e-3 * (m.max - m.min) { 0.0 } else { m.mean };
+                                text.push_str(&format!("   pico a pico {}   media {}", format_value(m.max - m.min, "V"), format_value(mean, "V")));
+                                if let Some(f) = m.freq {
+                                    text.push_str(&format!("   {}", format_value(f, "Hz")));
+                                }
+                            }
+                            painter.text(
+                                screen.left_top() + Vec2::new(if name == "A" { 6.0 } else { 22.0 }, 4.0),
+                                Align2::LEFT_TOP,
+                                name,
+                                FontId::proportional(13.0),
+                                color,
+                            );
+                            ui.label(RichText::new(text).color(pal.text).monospace().small());
+                        }
+                    }
+                    Some(_) => status = "Ningún canal tiene cable: une A o B al punto que quieres ver.".into(),
+                    None => status = "Sin señal. Pulsa «Simular en el tiempo».".into(),
+                }
+                ui.label(RichText::new(status).monospace().small());
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("▶ Simular en el tiempo").clicked() {
+                        run = true;
+                    }
+                    for (i, name, unit) in [(0, "Tiempo/div", "s"), (1, "A", "V"), (2, "B", "V")] {
+                        ui.separator();
+                        let now = get(p, i);
+                        ui.label(if now > 0.0 { format!("{name}: {}", format_value(now, unit)) } else { format!("{name}: auto") });
+                        // The steps of a real knob: 1, 2, 5, 10…
+                        let base = if now > 0.0 {
+                            now
+                        } else if i == 0 {
+                            1e-3
+                        } else {
+                            1.0
+                        };
+                        if ui.button("−").clicked() {
+                            p.params[i] = knob(nice(base * 0.45));
+                        }
+                        if ui.button("+").clicked() {
+                            p.params[i] = knob(nice(base * 1.9));
+                        }
+                        if now > 0.0 && ui.button("auto").clicked() {
+                            p.params[i] = "0".into();
+                        }
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Disparo:");
+                    for (k, name) in ["no", "subida", "bajada"].iter().enumerate() {
+                        if ui.selectable_label(get(p, 3) as usize == k, *name).clicked() {
+                            p.params[3] = k.to_string();
+                        }
+                    }
+                    ui.label("nivel (V):");
+                    ui.add(egui::TextEdit::singleline(&mut p.params[4]).desired_width(46.0));
+                    ui.separator();
+                    let mut xy = get(p, 5) != 0.0;
+                    if ui.toggle_value(&mut xy, "XY").on_hover_text("El canal A mueve el punto en horizontal y el B en vertical").changed() {
+                        p.params[5] = if xy { "1".into() } else { "0".into() };
+                    }
+                });
+            });
+        if run {
+            s.analysis.kind = AnKind::Tran;
+            self.output = Some(s.run());
+        }
+        if !open {
+            self.scope = None;
+        }
     }
 
     fn sheet(&mut self, ui: &mut egui::Ui, s: &mut Schematic, env: &mut Env) {
@@ -483,13 +690,17 @@ impl AnalogUi {
             Some(Ok(Output::Op { pins, .. })) => pins,
             _ => &[],
         };
+        let readings: Vec<Reading> = match &self.output {
+            Some(Ok(out)) => s.readings(out),
+            _ => Vec::new(),
+        };
         for i in 0..s.parts.len() {
             let p = &s.parts[i];
             let size = p.size();
             let body = Rect::from_min_size(to(origin(p)), Vec2::new(size[0], size[1]) * z);
             let resp = ui.interact(body, ui.scope_id().with(("an_part", p.id)), Sense::click_and_drag());
             let selected = self.sel.contains(&p.id);
-            draw_part(&painter, pal, p, &to, z, selected);
+            draw_part(&painter, pal, p, &to, z, selected, readings.iter().find(|r| r.part == p.id));
             let pin_volt = |pin: u8| volts.iter().find(|v| v.0 == (p.id, pin)).map(|v| v.1);
             let reading = match p.kind {
                 PartKind::Probe => pin_volt(0),
@@ -889,7 +1100,28 @@ fn plot(
 }
 
 /// Draws a part with its usual symbol. Points are given on the part before turning it.
-fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32; 2]) -> Pos2, z: f32, selected: bool) {
+/// The value of a knob that goes 1, 2, 5, 10…: the one nearest to `v`.
+fn nice(v: f64) -> f64 {
+    let decade = 10f64.powf(v.abs().max(1e-12).log10().floor());
+    let m = v.abs() / decade;
+    decade
+        * if m < 1.5 {
+            1.0
+        } else if m < 3.5 {
+            2.0
+        } else if m < 7.5 {
+            5.0
+        } else {
+            10.0
+        }
+}
+
+/// A knob value as the text of a parameter («200u»).
+fn knob(v: f64) -> String {
+    format_value(v, "").trim().replace(' ', "").replace('µ', "u").replace('M', "Meg")
+}
+
+fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32; 2]) -> Pos2, z: f32, selected: bool, reading: Option<&Reading>) {
     let o = origin(p);
     let m = |x: f32, y: f32| {
         let t = p.turned([x, y]);
@@ -911,6 +1143,16 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
     let text = |x: f32, y: f32, s: &str| {
         painter.text(m(x, y), Align2::CENTER_CENTER, s, font.clone(), pal.text);
     };
+    // The case of an instrument and its dark display.
+    let case = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        let pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+        painter.add(egui::Shape::convex_polygon(pts.iter().map(|q| m(q.0, q.1)).collect(), pal.part_fill, stroke));
+    };
+    let display = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        let pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+        painter.add(egui::Shape::convex_polygon(pts.iter().map(|q| m(q.0, q.1)).collect(), Color32::from_rgb(0x10, 0x16, 0x12), Stroke::NONE));
+    };
+    const LCD: Color32 = Color32::from_rgb(0x6a, 0xf0, 0x8a);
     use PartKind as K;
     match p.kind {
         K::Ground => {
@@ -1110,13 +1352,69 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
             circle(20.0, 20.0, 14.0);
             text(20.0, 20.0, "A");
         }
+        K::Generator => {
+            line(&[(30.0, 0.0), (30.0, 6.0)]);
+            line(&[(30.0, 54.0), (30.0, 60.0)]);
+            case(4.0, 6.0, 56.0, 54.0);
+            match p.params.first().map(|t| t.trim()) {
+                Some("2") => line(&[(12.0, 38.0), (12.0, 22.0), (24.0, 22.0), (24.0, 38.0), (36.0, 38.0), (36.0, 22.0), (48.0, 22.0), (48.0, 38.0)]),
+                Some("3") => line(&[(12.0, 30.0), (18.0, 20.0), (30.0, 40.0), (42.0, 20.0), (48.0, 30.0)]),
+                _ => line(
+                    &(0..=24).map(|k| (12.0 + 1.5 * k as f32, 30.0 - 10.0 * (k as f32 * std::f32::consts::TAU / 12.0).sin())).collect::<Vec<_>>(),
+                ),
+            }
+            text(40.0, 13.0, "+");
+        }
+        K::Multimeter => {
+            line(&[(10.0, 52.0), (10.0, 60.0)]);
+            line(&[(50.0, 52.0), (50.0, 60.0)]);
+            case(0.0, 0.0, 60.0, 52.0);
+            display(5.0, 6.0, 55.0, 28.0);
+            let shown = reading.map(|r| r.main.clone()).unwrap_or_else(|| "- - -".into());
+            painter.text(m(30.0, 17.0), Align2::CENTER_CENTER, shown, FontId::monospace(11.0 * z.max(0.75)), LCD);
+            text(10.0, 42.0, "+");
+            text(50.0, 42.0, "-");
+        }
+        K::Scope | K::BodeMeter => {
+            line(&[(0.0, 20.0), (8.0, 20.0)]);
+            line(&[(0.0, 40.0), (8.0, 40.0)]);
+            case(8.0, 2.0, 80.0, 58.0);
+            display(30.0, 8.0, 74.0, 52.0);
+            let wave: Vec<(f32, f32)> = if p.kind == K::Scope {
+                (0..=28).map(|k| (32.0 + 1.43 * k as f32, 30.0 - 14.0 * (k as f32 * std::f32::consts::TAU / 14.0).sin())).collect()
+            } else {
+                vec![(32.0, 18.0), (52.0, 18.0), (58.0, 22.0), (72.0, 46.0)]
+            };
+            painter.add(egui::Shape::line(wave.iter().map(|q| m(q.0, q.1)).collect(), Stroke::new(1.4 * z.max(0.6), LCD)));
+            let (a, b) = if p.kind == K::Scope { ("A", "B") } else { ("ent", "sal") };
+            text(19.0, 20.0, a);
+            text(19.0, 40.0, b);
+        }
+        K::Wattmeter => {
+            line(&[(0.0, 20.0), (8.0, 20.0)]);
+            line(&[(72.0, 20.0), (80.0, 20.0)]);
+            line(&[(20.0, 52.0), (20.0, 60.0)]);
+            line(&[(60.0, 52.0), (60.0, 60.0)]);
+            case(8.0, 2.0, 72.0, 52.0);
+            display(16.0, 8.0, 64.0, 30.0);
+            let shown = reading.map(|r| r.main.clone()).unwrap_or_else(|| "W".into());
+            painter.text(m(40.0, 19.0), Align2::CENTER_CENTER, shown, FontId::monospace(10.0 * z.max(0.75)), LCD);
+            text(20.0, 42.0, "V+");
+            text(60.0, 42.0, "V-");
+        }
+    }
+    // What a wattmeter adds to its number: apparent power and power factor.
+    if let Some(r) = reading.filter(|r| !r.more.is_empty()) {
+        let size = p.size();
+        let body = Rect::from_min_size(to(o), Vec2::new(size[0], size[1]) * z);
+        painter.text(body.center_top() - Vec2::new(0.0, 4.0 + 14.0 * z.max(0.75)), Align2::CENTER_BOTTOM, r.more.join("   "), font.clone(), pal.ok);
     }
     // The name and the value, beside the part where they do not cover its pins.
     if !matches!(p.kind, K::Ground | K::Label | K::Probe | K::ProbeDiff) {
         let size = p.size();
         let body = Rect::from_min_size(to(o), Vec2::new(size[0], size[1]) * z);
         let summary = p.summary();
-        let above = p.kind == K::OpAmp
+        let above = matches!(p.kind, K::OpAmp | K::Wattmeter)
             || (matches!(p.kind, K::Resistor | K::Capacitor | K::Inductor | K::Diode | K::Led | K::Zener | K::Switch | K::Ammeter)
                 && size[0] > size[1]);
         if above {

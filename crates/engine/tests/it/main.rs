@@ -978,3 +978,146 @@ fn a_circuit_works_as_a_part_of_another() {
     let changes: Vec<usize> = (1..seen.len()).filter(|k| seen[*k] != seen[k - 1]).collect();
     assert_eq!(changes.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>(), vec![4, 4]);
 }
+
+// ---------------------------------------------------------------- instruments
+
+#[test]
+fn instruments_read_what_a_hand_calculation_gives() {
+    use jerasim_engine::schematic::{AnKind, PartKind as K, Schematic};
+    let reading = |s: &Schematic, id: u32| {
+        let out = s.run().unwrap();
+        s.readings(&out).into_iter().find(|r| r.part == id).map(|r| (r.main, r.more)).unwrap()
+    };
+    let set = |s: &mut Schematic, id: u32, values: &[&str]| s.part_mut(id).unwrap().params = values.iter().map(|v| v.to_string()).collect();
+    // A divider of 10 V, 1k over 3k, then a multimeter in each mode.
+    let mut s = Schematic::default();
+    let (v, r1, r2, g, mm) = (
+        s.add(K::Vdc, [0.0, 0.0]),
+        s.add(K::Resistor, [0.0, 0.0]),
+        s.add(K::Resistor, [0.0, 0.0]),
+        s.add(K::Ground, [0.0, 0.0]),
+        s.add(K::Multimeter, [0.0, 0.0]),
+    );
+    set(&mut s, v, &["10"]);
+    set(&mut s, r2, &["3k"]);
+    for (a, b) in [((v, 0), (r1, 0)), ((r1, 1), (r2, 0)), ((r2, 1), (g, 0)), ((v, 1), (g, 0)), ((mm, 0), (r2, 0)), ((mm, 1), (g, 0))] {
+        s.connect(a, b);
+    }
+    assert_eq!(reading(&s, mm).0, "7.5 V");
+    // In series, as an ammeter: 10 V / 4k.
+    s.wires.retain(|w| !(w.a.0 == mm || w.b.0 == mm) && *w != jerasim_engine::schematic::Link { a: (r1, 1), b: (r2, 0) });
+    s.connect((r1, 1), (mm, 0));
+    s.connect((mm, 1), (r2, 0));
+    set(&mut s, mm, &["3"]);
+    assert_eq!(reading(&s, mm).0, "2.5 mA");
+    // As an ohmmeter on its own: 1k in series with 3k.
+    let mut s = Schematic::default();
+    let (r1, r2, g, mm) =
+        (s.add(K::Resistor, [0.0, 0.0]), s.add(K::Resistor, [0.0, 0.0]), s.add(K::Ground, [0.0, 0.0]), s.add(K::Multimeter, [0.0, 0.0]));
+    set(&mut s, r2, &["3k"]);
+    set(&mut s, mm, &["5"]);
+    for (a, b) in [((mm, 0), (r1, 0)), ((r1, 1), (r2, 0)), ((r2, 1), (g, 0)), ((mm, 1), (g, 0))] {
+        s.connect(a, b);
+    }
+    assert_eq!(reading(&s, mm).0, "4 kΩ");
+
+    // The generator's square wave of ±2 V around 1 V: mean 1 V, and 2 V RMS without it.
+    // A wattmeter on a 100 Ω load fed with a 10 V sine: 0.5 W, power factor 1.
+    let mut s = Schematic::default();
+    let (fg, r, g, mm, w, osc) = (
+        s.add(K::Generator, [0.0, 0.0]),
+        s.add(K::Resistor, [0.0, 0.0]),
+        s.add(K::Ground, [0.0, 0.0]),
+        s.add(K::Multimeter, [0.0, 0.0]),
+        s.add(K::Wattmeter, [0.0, 0.0]),
+        s.add(K::Scope, [0.0, 0.0]),
+    );
+    set(&mut s, r, &["100"]);
+    for (a, b) in [
+        ((fg, 0), (w, 2)),
+        ((w, 3), (r, 0)),
+        ((r, 1), (g, 0)),
+        ((fg, 1), (g, 0)),
+        ((w, 0), (r, 0)),
+        ((w, 1), (g, 0)),
+        ((mm, 0), (fg, 0)),
+        ((mm, 1), (g, 0)),
+        ((osc, 0), (r, 0)),
+    ] {
+        s.connect(a, b);
+    }
+    s.analysis.kind = AnKind::Tran;
+    s.analysis.stop = "4m".into();
+    set(&mut s, fg, &["2", "2", "1k", "1", "50"]);
+    set(&mut s, mm, &["1"]);
+    let close = |text: &str, want: f64, unit: &str| {
+        let (number, u) = text.split_once(' ').unwrap();
+        assert!(u == unit && (number.parse::<f64>().unwrap() - want).abs() < want.abs() * 0.02, "{text} is not {want} {unit}");
+    };
+    close(&reading(&s, mm).0, 1.0, "V");
+    set(&mut s, mm, &["2"]);
+    close(&reading(&s, mm).0, 2.0, "V");
+    set(&mut s, fg, &["1", "10", "1k", "0", "50"]);
+    let (power, more) = reading(&s, w);
+    close(&power, 500.0, "mW");
+    assert_eq!(more.last().unwrap(), "fp = 1.000");
+    // The scope's channel A is plotted under its name; channel B has no wire and is left out.
+    let Ok(jerasim_engine::schematic::Output::Plot { traces, .. }) = s.run() else { panic!() };
+    let names: Vec<&str> = traces.iter().map(|t| t.name.as_str()).collect();
+    assert!(names.contains(&"V(OSC1.A)") && !names.contains(&"V(OSC1.B)"), "{names:?}");
+    // With a capacitor instead, the current leads by 90°: no mean power.
+    s.part_mut(r).unwrap().kind = K::Capacitor;
+    set(&mut s, r, &["1u"]);
+    s.analysis.stop = "10m".into();
+    let (power, more) = reading(&s, w);
+    let factor: f64 = more.last().unwrap().trim_start_matches("fp = ").parse().unwrap();
+    assert!(factor.abs() < 0.05, "{power} {more:?}");
+
+    // The Bode analyser gives output over input: an RC low-pass at its corner is -3 dB and -45°,
+    // even when the source is not 1 V.
+    let mut s = Schematic::default();
+    let (fg, r, c, g, ab) = (
+        s.add(K::Generator, [0.0, 0.0]),
+        s.add(K::Resistor, [0.0, 0.0]),
+        s.add(K::Capacitor, [0.0, 0.0]),
+        s.add(K::Ground, [0.0, 0.0]),
+        s.add(K::BodeMeter, [0.0, 0.0]),
+    );
+    let rs = s.add(K::Resistor, [0.0, 0.0]);
+    set(&mut s, c, &["159.155n"]);
+    for (a, b) in [((fg, 0), (rs, 0)), ((rs, 1), (r, 0)), ((r, 1), (c, 0)), ((c, 1), (g, 0)), ((fg, 1), (g, 0)), ((ab, 0), (r, 0)), ((ab, 1), (c, 0))]
+    {
+        s.connect(a, b);
+    }
+    s.analysis.kind = AnKind::Ac;
+    s.analysis.f1 = "10".into();
+    s.analysis.f2 = "100k".into();
+    let Ok(jerasim_engine::schematic::Output::Plot { x, traces, phase, .. }) = s.run() else { panic!() };
+    let k = x.iter().position(|f| *f >= 1000.0).unwrap();
+    let (gain, angle) =
+        (traces.iter().find(|t| t.name.starts_with("AB1")).unwrap().y[k], phase.iter().find(|t| t.name.starts_with("AB1")).unwrap().y[k]);
+    assert!((gain + 3.01).abs() < 0.1 && (angle + 45.0).abs() < 1.0, "{gain} dB, {angle}°");
+}
+
+#[test]
+fn the_examples_with_instruments_give_the_textbook_numbers() {
+    let read = |name: &str, kind: jerasim_engine::schematic::PartKind| {
+        let s = analog(name);
+        let out = s.run().unwrap();
+        let id = s.parts.iter().find(|p| p.kind == kind).unwrap().id;
+        s.readings(&out).into_iter().find(|r| r.part == id).unwrap()
+    };
+    use jerasim_engine::schematic::PartKind as K;
+    assert_eq!(read("Multímetro: resistencia", K::Multimeter).main, "2 kΩ");
+    // 230 V on 100 + j100 Ω: 1.626 A, P = 264.5 W, S = 374 VA, power factor 0.707.
+    let w = read("Potencia en alterna", K::Wattmeter);
+    let number = |text: &str| text.trim_start_matches(|c: char| !c.is_ascii_digit()).split(' ').next().unwrap().parse::<f64>().unwrap();
+    assert!((number(&w.main) - 264.5).abs() < 1.5, "{}", w.main);
+    assert!((number(&w.more[0]) - 374.0).abs() < 2.0 && (number(&w.more[1]) - 0.707).abs() < 0.004, "{:?}", w.more);
+    // The multimeter on the coil, in AC: 1.626 A · 100 Ω.
+    assert!((number(&read("Potencia en alterna", K::Multimeter).main) - 162.6).abs() < 1.0);
+    // The bench: both channels of the oscilloscope are there, and B stays inside A.
+    let Ok(jerasim_engine::schematic::Output::Plot { traces, .. }) = analog("Laboratorio: filtro RC").run() else { panic!() };
+    let peak = |name: &str| traces.iter().find(|t| t.name == name).unwrap().y.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    assert!((peak("V(OSC1.A)") - 1.0).abs() < 0.01 && peak("V(OSC1.B)") > 0.9 && peak("V(OSC1.B)") < 1.0);
+}
