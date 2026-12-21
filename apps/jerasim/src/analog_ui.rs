@@ -34,6 +34,10 @@ pub struct AnalogUi {
     plot_view: PlotView,
     /// The oscilloscope whose screen is open.
     scope: Option<u32>,
+    /// With the oscilloscope open: simulate again whenever the circuit changes; and the
+    /// circuit (hashed) it was last done for.
+    live: bool,
+    live_key: u64,
     /// A file to hand to the user (its name and content): the app saves it where it can.
     pub export: Option<(String, Vec<u8>)>,
     pub fit: bool,
@@ -54,6 +58,8 @@ impl Default for AnalogUi {
             picker_open: false,
             plot_view: PlotView::default(),
             scope: None,
+            live: false,
+            live_key: 0,
             export: None,
             fit: true,
         }
@@ -404,6 +410,13 @@ impl AnalogUi {
                             ui.label(RichText::new("Valores aproximados de hoja de datos.").color(pal.dim).small());
                         });
                     }
+                    if p.kind == PartKind::Pot {
+                        // The knob of the potentiometer.
+                        let mut at = jerasim_engine::analog::parse_value(&p.params[1]).unwrap_or(50.0).clamp(0.0, 100.0);
+                        if ui.add(egui::Slider::new(&mut at, 0.0..=100.0).suffix(" %").fixed_decimals(0)).changed() {
+                            p.params[1] = format!("{at:.0}");
+                        }
+                    }
                     if p.kind == PartKind::Switch && ui.button("Abrir / cerrar").clicked() {
                         p.params[0] = if p.params[0].trim() == "0" { "1".into() } else { "0".into() };
                     }
@@ -448,6 +461,16 @@ impl AnalogUi {
                 self.picker(ui, s, full);
             });
             self.picker_open &= open;
+        }
+        if self.live && self.scope.is_some() {
+            // Live: any change to the circuit (a knob, a switch, a value) is simulated at once.
+            s.analysis.kind = AnKind::Tran;
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            serde_json::to_string(&*s).unwrap_or_default().hash(&mut h);
+            if h.finish() != self.live_key {
+                self.live_key = h.finish();
+                self.output = Some(s.run());
+            }
         }
         self.scope_window(ui.ctx(), s, pal);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.canvas)).show(ui, |ui| self.sheet(ui, s, env));
@@ -585,6 +608,13 @@ impl AnalogUi {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("▶ Simular en el tiempo").clicked() {
                         run = true;
+                    }
+                    if ui
+                        .toggle_value(&mut self.live, "En vivo")
+                        .on_hover_text("Vuelve a simular sola cada vez que cambias algo del circuito")
+                        .changed()
+                    {
+                        self.live_key = 0;
                     }
                     for (i, name, unit) in [(0, "Tiempo/div", "s"), (1, "A", "V"), (2, "B", "V")] {
                         ui.separator();

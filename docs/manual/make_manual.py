@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 1.0 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 1.1 · digital y analógica")
 
 
 def page(c, doc):
@@ -190,6 +190,11 @@ steps(["Monta el circuito y pon nombre a sus interruptores (serán las <b>entrad
        "Borra o cambia el circuito de la hoja y monta el nuevo con tus bloques. Cada bloque que pones lleva su copia del circuito, así que cambiar luego el original no cambia los que ya están puestos."])
 P("En «Mis bloques», <b>Gestionar</b> deja abrir el circuito de un bloque en la hoja (para verlo o retocarlo y volver a guardarlo) o borrarlo de la lista.")
 P("Un bloque puede tener biestables y reloj dentro (cada copia recuerda su estado) y puede llevar otros bloques dentro, hasta seis niveles. Los bloques se guardan con el proyecto .jsim.", note)
+H2("Generador de palabras y analizador lógico")
+pic("analizador", "El generador saca 1, 2, 4, 8, 4, 2 y vuelta a empezar; el analizador dibuja cada bit en el cronograma.", 0.85)
+P("Están en la familia <b>Instrumentos</b> de la pestaña Circuito.")
+steps(["<b>Generador de palabras</b>: en cada flanco de subida de CLK saca la palabra siguiente por su bus W. «Editar contenido» deja escribir hasta 16 palabras y «Palabras» dice cuántas se usan antes de volver a la primera. Sirve para dar a un circuito una secuencia de entradas de prueba.",
+       "<b>Analizador lógico</b>: tiene 8 canales de un bit. Cada canal con cable sale como una línea del cronograma, con el nombre del analizador y su número (L0, L1…). Para ver un bus, pásalo antes por «Separar bits»."])
 H2("Memorias")
 pic("memoria", "Una ROM con la tabla de cuadrados: la dirección 3 da 9 en el display.", 0.8)
 steps(["<b>ROM</b>: selecciónala y pulsa <b>Editar contenido</b>. Escribe una palabra por dirección; al lado se ve en binario.",
@@ -275,7 +280,8 @@ steps(["Une A (y B si quieres) a los puntos que quieres ver, selecciona el oscil
        "Pulsa <b>Simular en el tiempo</b> en su ventana (hace un análisis Transitorio con el tiempo «hasta» de la barra).",
        "<b>Tiempo/div</b>, <b>A</b> y <b>B</b> son los mandos: − y + los mueven en pasos 1, 2, 5, 10; «auto» ajusta la escala a la señal. La pantalla tiene 10 divisiones de ancho y 8 de alto, con el cero en la línea central.",
        "<b>Disparo</b>: la imagen empieza donde el canal A cruza el nivel elegido, subiendo o bajando (el triángulo de la izquierda marca el nivel). Con «no» empieza en el instante cero.",
-       "<b>XY</b>: el canal A mueve el punto en horizontal y el B en vertical (figuras de Lissajous, curvas características)."])
+       "<b>XY</b>: el canal A mueve el punto en horizontal y el B en vertical (figuras de Lissajous, curvas características).",
+       "<b>En vivo</b>: con este botón marcado, la app vuelve a simular sola cada vez que cambias algo del circuito (un valor, un interruptor, la forma del generador, el mando de un potenciómetro) y la pantalla lo sigue. Al seleccionar un potenciómetro aparece su mando deslizante."])
 P("Bajo la pantalla, cada canal dice su escala, el valor pico a pico, la media y la frecuencia. La ventana se puede mover y cerrar; la gráfica normal sigue debajo con sus cursores.", note)
 H2("Multímetro y vatímetro")
 pic("an_vatimetro", "230 V eficaces sobre 100 Ω en serie con una bobina de 100 Ω de reactancia: 264,5 W, 374 VA y factor de potencia 0,707. El multímetro, en V alterna, mide la bobina.", 0.9)
@@ -395,7 +401,7 @@ for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, 
           "Las capacidades internas son de valor fijo (no cambian con la tensión) y no hay tiempos de almacenamiento ni efectos de segunda orden. No hay líneas de transmisión ni análisis de ruido. De .step solo se admite la forma «param NOMBRE list …»; en las expresiones entre llaves no hay funciones (sqrt, exp…).",
           "La mezcla de digital y analógico se hace con las piezas de «Digital (mixto)» de la hoja analógica. Los circuitos de la pestaña Circuito (con sus buses, memorias y bloques propios) no se pueden llevar a la hoja analógica, ni al revés. Las piezas digitales mixtas no tienen retardos ni corrientes de fabricante, y no existen en las listas de conexiones.",
           "Los buses van de 2 a 16 bits. Retocar un bloque crea una versión nueva: los que ya están puestos no cambian, y no se pasan de un proyecto a otro. El texto libre está en la hoja analógica, no en la digital.",
-          "El osciloscopio tiene dos canales referidos a tierra (para una tensión entre dos puntos, usa la sonda diferencial) y enseña lo ya simulado: no corre en vivo. No hay analizador lógico ni generador de palabras como aparatos (el cronograma y una ROM con un contador hacen ese papel). No hay tiristores, triacs, relés ni reguladores integrados."]:
+          "El osciloscopio tiene dos canales referidos a tierra (para una tensión entre dos puntos, usa la sonda diferencial). «En vivo» repite la simulación entera a cada cambio: no es un tiempo que corre sin parar, y en circuitos grandes puede ir lento. No hay tiristores, triacs, relés ni reguladores integrados."]:
     story.append(Paragraph(t, step, bulletText="•"))
 
 doc = Doc(os.path.join(HERE, "JeraSim - Manual de uso.pdf"), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=20 * mm, bottomMargin=17 * mm, title="JeraSim - Manual de uso", author="JeraSim")

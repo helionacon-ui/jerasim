@@ -123,6 +123,7 @@ fn families() -> Vec<(&'static str, Vec<Kind>)> {
             "Memorias",
             vec![Kind::Rom { addr: 2, data: 4 }, Kind::Rom { addr: 4, data: 8 }, Kind::Ram { addr: 2, data: 4 }, Kind::Ram { addr: 4, data: 4 }],
         ),
+        ("Instrumentos", vec![Kind::Words(4), Kind::Words(8), Kind::Analyzer(8)]),
     ]
 }
 
@@ -451,6 +452,13 @@ impl CircuitUi {
                             ui.label("Medio periodo:");
                             ui.add(egui::DragValue::new(&mut x.period).range(1..=64).suffix(" pasos"));
                         }
+                        Kind::Words(_) => {
+                            ui.label("Palabras:");
+                            ui.add(egui::DragValue::new(&mut x.period).range(1..=16));
+                            if ui.button("Editar contenido").clicked() {
+                                self.mem_edit = Some(id);
+                            }
+                        }
                         Kind::Rom { .. } | Kind::Ram { .. } => {
                             if ui.button("Editar contenido").clicked() {
                                 self.mem_edit = Some(id);
@@ -487,6 +495,7 @@ impl CircuitUi {
                         Kind::MuxBus(n) => Some((n, Kind::MuxBus)),
                         Kind::RegBus(n) => Some((n, Kind::RegBus)),
                         Kind::CountBus(n) => Some((n, Kind::CountBus)),
+                        Kind::Words(n) => Some((n, Kind::Words)),
                         _ => None,
                     };
                     if let Some((n, make)) = bus {

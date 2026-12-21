@@ -825,7 +825,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Instrumentos",
-        "Generador de funciones, multímetro, osciloscopio, analizador de Bode y vatímetro se cablean como una pieza más. El multímetro va en paralelo para tensión y en serie para corriente, y enseña el número en su pantalla al simular. Selecciona el osciloscopio y pulsa «Ver pantalla»: tiene tiempo por división, voltios por división, disparo y modo XY. El vatímetro lleva la corriente en serie (I+, I-) y la tensión en paralelo (V+, V-). En el tiempo leen la segunda mitad de lo simulado: simula varios periodos.",
+        "Generador de funciones, multímetro, osciloscopio, analizador de Bode y vatímetro se cablean como una pieza más. El multímetro va en paralelo para tensión y en serie para corriente, y enseña el número en su pantalla al simular. Selecciona el osciloscopio y pulsa «Ver pantalla»: tiene tiempo por división, voltios por división, disparo y modo XY. Con «En vivo» se vuelve a simular sola a cada cambio. En la pestaña Circuito, la familia Instrumentos tiene un generador de palabras y un analizador lógico de 8 canales. El vatímetro lleva la corriente en serie (I+, I-) y la tensión en paralelo (V+, V-). En el tiempo leen la segunda mitad de lo simulado: simula varios periodos.",
     ),
     (
         "Digital en el analógico",

@@ -1344,3 +1344,24 @@ fn the_steps_of_a_nodal_analysis_and_the_newer_mixed_parts() {
     let (x, y) = trace(&out, "V(q)");
     assert!((jerasim_engine::analog::measure(x, y).unwrap().freq.unwrap() - 500.0).abs() < 5.0);
 }
+
+#[test]
+fn the_word_generator_plays_its_words_and_the_analyser_draws_them() {
+    let c = example("Generador de palabras").circuit;
+    let hex = c.comps.iter().position(|x| x.kind == P::Hex(4)).unwrap();
+    let mut sim = Sim::new(&c);
+    let mut seen = vec![sim.input_word(hex, 0)];
+    for _ in 0..8 {
+        sim.step(&c);
+        sim.step(&c);
+        seen.push(sim.input_word(hex, 0));
+    }
+    // Six words, and round again.
+    assert_eq!(seen, vec![1, 2, 4, 8, 4, 2, 1, 2, 4]);
+    // The analyser has a line for each of its four wired channels, and the first word (0001,
+    // split with the heaviest bit first) shows on the last of them.
+    let lines: Vec<&str> = sim.traces.iter().filter(|t| t.name.starts_with('L')).map(|t| t.name.as_str()).collect();
+    assert_eq!(lines, vec!["L0", "L1", "L2", "L3"]);
+    let first = |name: &str| sim.traces.iter().find(|t| t.name == name).unwrap().samples[0];
+    assert_eq!((first("L0"), first("L3")), (0, 1));
+}

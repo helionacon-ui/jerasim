@@ -11,7 +11,8 @@ abren los mismos archivos.
   contador, registro, ROM y RAM, display de 7 segmentos. Simulación en vivo, reloj paso a paso o
   continuo, cronograma con cursor, tabla de verdad y cables que se enrutan solos. Buses de 2 a
   16 bits (número, visor, sumador, comparador, multiplexor, registro, contador con carga) y
-  bloques propios: un circuito guardado como pieza para usarlo dentro de otros.
+  bloques propios: un circuito guardado como pieza para usarlo dentro de otros. Generador de
+  palabras y analizador lógico.
 - **Máquina de estados**: Moore y Mealy. Diagrama, tabla, simulación de una secuencia, conversión
   entre ambas, reducción de estados y diseño completo hasta el circuito.
 - **Karnaugh**: de 2 a 6 variables, con indiferencias y los grupos explicados uno a uno.
@@ -21,7 +22,7 @@ abren los mismos archivos.
   de trabajo, transitorio con paso variable, Bode y barrido. Gráficas con cursor conjunto,
   cursores A/B, medidas y espectro. Sondas de tensión, diferencial y amperímetro.
 - **Instrumentos** como aparatos: generador de funciones, multímetro (V, A y ohmios, continua y
-  alterna), osciloscopio de dos canales con disparo y modo XY, analizador de Bode y vatímetro
+  alterna), osciloscopio de dos canales con disparo, modo XY y modo en vivo, analizador de Bode y vatímetro
   con factor de potencia.
 - **Motor**: temperatura, capacidades internas de diodos y transistores, fuentes controladas por
   corriente y análisis paramétrico (varias curvas, una por valor).
@@ -30,7 +31,7 @@ abren los mismos archivos.
   de esquemas `.asc` (convertidos a lista), listas `.cir` y modelos `.lib`.
 - **Digital dentro del analógico**: puertas, inversor con histéresis, biestable D, contador de
   4 bits y temporizador 555 en la misma hoja que resistencias y condensadores.
-- **Ejemplos por asignatura** (51): siguen los temas de los Apuntes de Análisis de circuitos,
+- **Ejemplos por asignatura** (52): siguen los temas de los Apuntes de Análisis de circuitos,
   Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación
   electrónica, Electrónica digital y Regulación automática, con enlace a la guía de cada tema.
 - **Para estudiar**: pasos del cálculo del método de nudos, notas de texto en la hoja, y exportar

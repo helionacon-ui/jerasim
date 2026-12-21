@@ -61,6 +61,11 @@ pub enum Kind {
     MuxBus(u8),
     RegBus(u8),
     CountBus(u8),
+    /// Word generator: on each clock edge it gives the next of its words (16 at most; `period`
+    /// says how many are used) on a bus of this many bits.
+    Words(u8),
+    /// Logic analyser: this many one-bit inputs, each drawn in the timing diagram.
+    Analyzer(u8),
     /// A circuit used as a part: its switches are the inputs and its LEDs the outputs.
     Sub {
         ins: u8,
@@ -125,6 +130,8 @@ impl Kind {
             Kind::MuxBus(_) => names(&["A", "B", "S"]),
             Kind::RegBus(_) => names(&["D", "CLK", "EN"]),
             Kind::CountBus(_) => names(&["D", "LOAD", "UP", "EN", "CLR", "CLK"]),
+            Kind::Words(_) => names(&["CLK"]),
+            Kind::Analyzer(n) => (0..n).map(|k| k.to_string()).collect(),
             Kind::Sub { ins, .. } => (0..ins).map(|i| format!("E{i}")).collect(),
         }
     }
@@ -152,6 +159,8 @@ impl Kind {
             Kind::Compare(_) => names(&["A>B", "A=B", "A<B"]),
             Kind::MuxBus(_) => names(&["Y"]),
             Kind::RegBus(_) | Kind::CountBus(_) => names(&["Q"]),
+            Kind::Words(_) => names(&["W"]),
+            Kind::Analyzer(_) => vec![],
             Kind::Sub { outs, .. } => (0..outs).map(|i| format!("S{i}")).collect(),
         }
     }
@@ -169,7 +178,7 @@ impl Kind {
     /// How many bits an output pin gives.
     pub fn out_width(&self, pin: usize) -> u8 {
         match *self {
-            Kind::Join(n) | Kind::Number(n) | Kind::MuxBus(n) | Kind::RegBus(n) | Kind::CountBus(n) => n,
+            Kind::Join(n) | Kind::Number(n) | Kind::MuxBus(n) | Kind::RegBus(n) | Kind::CountBus(n) | Kind::Words(n) => n,
             Kind::AddBus(n) if pin == 0 => n,
             _ => 1,
         }
@@ -215,6 +224,8 @@ impl Kind {
             Kind::MuxBus(n) => format!("Multiplexor de buses ({n} bits)"),
             Kind::RegBus(n) => format!("Registro con bus ({n} bits)"),
             Kind::CountBus(n) => format!("Contador con carga ({n} bits)"),
+            Kind::Words(n) => format!("Generador de palabras ({n} bits)"),
+            Kind::Analyzer(n) => format!("Analizador lógico ({n} canales)"),
             Kind::Sub { .. } => "Bloque".into(),
         }
     }
@@ -235,6 +246,8 @@ impl Kind {
             Kind::Decoder(_) => "DEC",
             Kind::Adder(_) | Kind::AddBus(_) => "Σ",
             Kind::Counter(_) | Kind::UpDown(_) | Kind::CountBus(_) => "CTR",
+            Kind::Words(_) => "GEN",
+            Kind::Analyzer(_) => "AL",
             Kind::Register(_) | Kind::RegBus(_) => "REG",
             Kind::ShiftReg(_) => "SRG",
             Kind::Compare(_) => "COMP",
@@ -253,6 +266,7 @@ impl Kind {
     pub fn memory(&self) -> Option<(u8, u8)> {
         match *self {
             Kind::Rom { addr, data } | Kind::Ram { addr, data } => Some((addr, data)),
+            Kind::Words(n) => Some((4, n)),
             _ => None,
         }
     }
@@ -274,6 +288,7 @@ impl Kind {
                 | Kind::UpDown(_)
                 | Kind::RegBus(_)
                 | Kind::CountBus(_)
+                | Kind::Words(_)
         )
     }
 }
@@ -345,7 +360,8 @@ impl Circuit {
             Kind::Number(_) => vec![0],
             _ => kind.memory().map(|(a, _)| vec![0; 1 << a]).unwrap_or_default(),
         };
-        self.comps.push(Comp { id: self.next_id, kind, pos, label: label.into(), on: false, period: 1, mem, sub: None });
+        let period = if matches!(kind, Kind::Words(_)) { 16 } else { 1 };
+        self.comps.push(Comp { id: self.next_id, kind, pos, label: label.into(), on: false, period, mem, sub: None });
         self.next_id
     }
     /// Adds a block: a part that holds a copy of `block`'s circuit.
@@ -444,6 +460,8 @@ pub struct Trace {
     pub comp: usize,
     /// How many bits it has: 1 draws a level, more draws the number.
     pub bits: u8,
+    /// Which input of the part it shows (an analyser has several).
+    pub pin: usize,
     pub samples: Vec<u64>,
 }
 
@@ -521,15 +539,24 @@ impl Sim {
             .comps
             .iter()
             .enumerate()
-            .filter(|(_, x)| matches!(x.kind, Kind::Clock | Kind::Switch | Kind::Led | Kind::Number(_) | Kind::Hex(_)))
-            .map(|(i, x)| Trace {
-                name: if x.label.is_empty() { x.kind.title() } else { x.label.clone() },
-                comp: i,
-                bits: match x.kind {
-                    Kind::Number(n) | Kind::Hex(n) => n,
-                    _ => 1,
-                },
-                samples: Vec::new(),
+            .filter(|(_, x)| matches!(x.kind, Kind::Clock | Kind::Switch | Kind::Led | Kind::Number(_) | Kind::Hex(_) | Kind::Analyzer(_)))
+            .flat_map(|(i, x)| {
+                let name = if x.label.is_empty() { x.kind.title() } else { x.label.clone() };
+                match x.kind {
+                    // One line for each channel of an analyser that has a wire.
+                    Kind::Analyzer(n) => (0..n as usize)
+                        .filter(|k| c.wires.iter().any(|w| w.to == (x.id, *k as u8)))
+                        .map(|k| Trace {
+                            name: format!("{}{k}", if x.label.is_empty() { "AL" } else { x.label.as_str() }),
+                            comp: i,
+                            bits: 1,
+                            pin: k,
+                            samples: Vec::new(),
+                        })
+                        .collect::<Vec<_>>(),
+                    Kind::Number(n) | Kind::Hex(n) => vec![Trace { name, comp: i, bits: n, pin: 0, samples: Vec::new() }],
+                    _ => vec![Trace { name, comp: i, bits: 1, pin: 0, samples: Vec::new() }],
+                }
             })
             .collect();
         // Blocks get a simulation of their own (a block inside itself would never end: 6 deep at most).
@@ -656,6 +683,8 @@ impl Sim {
                 }
                 Kind::MuxBus(n) => vec![(if bit(2) { ins[1] } else { ins[0] }) & mask(n)],
                 Kind::RegBus(_) | Kind::CountBus(_) => vec![q],
+                Kind::Words(n) => vec![comp.mem.get(q as usize).copied().unwrap_or(0) as u64 & mask(n)],
+                Kind::Analyzer(_) => vec![],
                 Kind::Sub { outs, .. } => match &mut self.inner[i] {
                     Some(inner) => {
                         for (k, at) in inner.ins.iter().enumerate() {
@@ -697,7 +726,7 @@ impl Sim {
             for (i, comp) in c.comps.iter().enumerate() {
                 let clk_pin = match comp.kind {
                     Kind::FfD | Kind::FfJk | Kind::FfT | Kind::FfSr | Kind::ShiftReg(_) | Kind::RegBus(_) => 1,
-                    Kind::Counter(_) | Kind::UpDown(_) => 0,
+                    Kind::Counter(_) | Kind::UpDown(_) | Kind::Words(_) => 0,
                     Kind::Register(n) => n as usize,
                     Kind::Ram { addr, data } => (addr + data) as usize + 1,
                     Kind::CountBus(_) => 5,
@@ -746,6 +775,7 @@ impl Sim {
                     }
                     Kind::ShiftReg(n) => (q << 1 | (ins[0] & 1)) & mask(n),
                     Kind::Register(n) => word(&ins[..n as usize]),
+                    Kind::Words(_) => (q + 1) % comp.period.clamp(1, 16) as u64,
                     Kind::RegBus(n) => {
                         if on(2) {
                             ins[0] & mask(n)
@@ -795,7 +825,11 @@ impl Sim {
     fn record(&mut self, c: &Circuit) {
         for t in 0..self.traces.len() {
             let comp = self.traces[t].comp;
-            let v = if matches!(c.comps[comp].kind, Kind::Led | Kind::Hex(_)) { self.pin(comp, 0, 0) } else { self.output_word(comp, 0) };
+            let v = if matches!(c.comps[comp].kind, Kind::Led | Kind::Hex(_) | Kind::Analyzer(_)) {
+                self.pin(comp, self.traces[t].pin, 0)
+            } else {
+                self.output_word(comp, 0)
+            };
             let tr = &mut self.traces[t];
             if tr.samples.len() >= TRACE_CAP {
                 tr.samples.remove(0);

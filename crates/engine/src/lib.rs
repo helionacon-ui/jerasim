@@ -315,6 +315,28 @@ pub fn examples() -> Vec<(&'static str, Project)> {
         Project { name: "Contador de módulo ajustable (comparador)".into(), tool: Tool::Circuit, circuit: c, ..Default::default() },
     ));
 
+    // Instruments: a word generator plays a light that runs to and fro; the analyser draws it.
+    let mut c = Circuit::default();
+    let clk = c.add(P::Clock, [40.0, 60.0], "CLK");
+    let gen_ = c.add(P::Words(4), [180.0, 40.0], "");
+    let split = c.add(P::Split(4), [340.0, 30.0], "");
+    let hex = c.add(P::Hex(4), [340.0, 160.0], "W");
+    let al = c.add(P::Analyzer(8), [480.0, 20.0], "L");
+    if let Some(x) = c.comp_mut(gen_) {
+        x.mem[..6].copy_from_slice(&[1, 2, 4, 8, 4, 2]);
+        x.period = 6;
+    }
+    c.connect((clk, 0), (gen_, 0));
+    c.connect((gen_, 0), (split, 0));
+    c.connect((gen_, 0), (hex, 0));
+    for k in 0..4 {
+        c.connect((split, k), (al, k));
+    }
+    out.push((
+        "Circuitos secuenciales",
+        Project { name: "Generador de palabras y analizador lógico".into(), tool: Tool::Circuit, circuit: c, ..Default::default() },
+    ));
+
     // A circuit as a part: two full adders make a 2-bit adder.
     let full = out.iter().find(|e| e.1.name == "Sumador completo").map(|e| e.1.circuit.clone()).unwrap_or_default();
     let block = circuit::Block { name: "Sumador completo".into(), circuit: full };
@@ -459,6 +481,7 @@ const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
     ("Sumador completo", "Electrónica digital", "Electr-nica-digital", "tema-4-5.html", "T5 Funciones de la lógica combinacional"),
     ("Multiplexor de 4 a 1", "Electrónica digital", "Electr-nica-digital", "tema-4-5.html", "T5 Funciones de la lógica combinacional"),
     ("Sumador de 2 bits hecho con bloques", "Electrónica digital", "Electr-nica-digital", "tema-4-5.html", "T5 Funciones de la lógica combinacional"),
+    ("Generador de palabras", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T7 Memorias"),
     ("ROM con la tabla", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T7 Memorias"),
     ("RAM: escribir y leer", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T7 Memorias"),
     ("Contador síncrono", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T8 Contadores"),
