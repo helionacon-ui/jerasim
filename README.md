@@ -23,11 +23,14 @@ abren los mismos archivos.
 - **Instrumentos** como aparatos: generador de funciones, multímetro (V, A y ohmios, continua y
   alterna), osciloscopio de dos canales con disparo y modo XY, analizador de Bode y vatímetro
   con factor de potencia.
-- **Listas de conexiones** al estilo SPICE (`.model`, `.subckt`, `K`, `E`, `G`, `X`), y apertura
+- **Motor**: temperatura, capacidades internas de diodos y transistores, fuentes controladas por
+  corriente y análisis paramétrico (varias curvas, una por valor).
+- **Listas de conexiones** al estilo SPICE (`.model`, `.subckt`, `.param`, `.step`, `.temp`, `K`,
+  `E`, `F`, `G`, `H`, `X`), y apertura
   de esquemas `.asc` (convertidos a lista), listas `.cir` y modelos `.lib`.
 - **Digital dentro del analógico**: puertas, inversor con histéresis, biestable D, contador de
   4 bits y temporizador 555 en la misma hoja que resistencias y condensadores.
-- **Ejemplos por asignatura** (49): siguen los temas de los Apuntes de Análisis de circuitos,
+- **Ejemplos por asignatura** (50): siguen los temas de los Apuntes de Análisis de circuitos,
   Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación
   electrónica, Electrónica digital y Regulación automática, con enlace a la guía de cada tema.
 - **Edición**: deshacer/rehacer, selección múltiple (tocando o con recuadro), mover en grupo,

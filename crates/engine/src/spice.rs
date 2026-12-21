@@ -20,6 +20,8 @@ pub struct Parsed {
     /// Node names; the first is ground.
     pub nodes: Vec<String>,
     pub directive: Option<Directive>,
+    /// «.step param NAME list …»: the parameter and the values to try.
+    pub step: Option<(String, Vec<f64>)>,
 }
 
 #[derive(Clone, Default)]
@@ -94,6 +96,8 @@ struct Reader<'a> {
     out: Parsed,
     /// Coupled coils to join once every coil is known: (first, second, coupling, line).
     couplings: Vec<(String, String, f64, usize)>,
+    /// Sources driven by a current, to join to their voltage source: (element, source, line).
+    senses: Vec<(usize, String, usize)>,
 }
 
 impl Reader<'_> {
@@ -151,11 +155,17 @@ impl Reader<'_> {
                         need(4)?;
                         self.out.directive = Some(Directive::Dc { source: w[1].clone(), from: num(&w[2])?, to: num(&w[3])? });
                     }
+                    "temp" => {
+                        need(2)?;
+                        self.out.net.temp = num(&w[1])?;
+                    }
                     _ => {}
                 }
                 continue;
             }
             let name = format!("{prefix}{}", w[0]).to_uppercase();
+            // Capacitances inside a diode or transistor, added after it.
+            let mut extra: Vec<(&str, usize, usize, f64)> = Vec::new();
             let nd = |k: usize, r: &mut Self| r.node(&w[k], prefix, map);
             let elem = match first.chars().next() {
                 Some('r') => {
@@ -193,16 +203,27 @@ impl Reader<'_> {
                     need(6)?;
                     Elem::G { p: nd(1, self), n: nd(2, self), cp: nd(3, self), cn: nd(4, self), gm: num(&w[5])? }
                 }
+                Some('f') | Some('h') => {
+                    need(5)?;
+                    self.senses.push((self.out.net.elems.len(), format!("{prefix}{}", w[3]).to_uppercase(), n));
+                    let (p, nn, gain) = (nd(1, self), nd(2, self), num(&w[4])?);
+                    if first.starts_with('f') { Elem::F { p, n: nn, ctrl: 0, gain } } else { Elem::H { p, n: nn, ctrl: 0, gain } }
+                }
                 Some('d') => {
                     need(3)?;
                     let m = self.model(w.get(3));
                     let g = |k: &str, d: f64| m.params.get(k).copied().unwrap_or(d);
+                    let (a, k) = (nd(1, self), nd(2, self));
+                    extra.push(("cj", a, k, g("cjo", 0.0)));
                     Elem::D { a: nd(1, self), k: nd(2, self), is: g("is", 1e-14), n: g("n", 1.0), bv: g("bv", 0.0) }
                 }
                 Some('q') => {
                     need(5)?;
                     let m = self.model(w.get(4));
                     let g = |k: &str, d: f64| m.params.get(k).copied().unwrap_or(d);
+                    let (c, b, e) = (nd(1, self), nd(2, self), nd(3, self));
+                    extra.push(("cbe", b, e, g("cje", 0.0)));
+                    extra.push(("cbc", b, c, g("cjc", 0.0)));
                     Elem::Bjt {
                         c: nd(1, self),
                         b: nd(2, self),
@@ -218,6 +239,9 @@ impl Reader<'_> {
                     // With or without the substrate node before the model.
                     let m = self.model(w.get(5).or(w.get(4)));
                     let g = |k: &str, d: f64| m.params.get(k).copied().unwrap_or(d);
+                    let (d, gate, src) = (nd(1, self), nd(2, self), nd(3, self));
+                    extra.push(("cgs", gate, src, g("cgs", 0.0)));
+                    extra.push(("cgd", gate, d, g("cgd", 0.0)));
                     Elem::Mos {
                         d: nd(1, self),
                         g: nd(2, self),
@@ -262,15 +286,111 @@ impl Reader<'_> {
                     }
                     continue;
                 }
-                _ => return Err(format!("línea {n}: no se conoce el tipo de «{}» (se admiten R, C, L, K, V, I, E, G, D, Q, M y X)", w[0])),
+                _ => return Err(format!("línea {n}: no se conoce el tipo de «{}» (se admiten R, C, L, K, V, I, E, F, G, H, D, Q, M y X)", w[0])),
             };
-            self.out.net.elems.push((name, elem));
+            self.out.net.elems.push((name.clone(), elem));
+            for (which, a, b, c) in extra {
+                crate::schematic::cap(&mut self.out.net, &name, which, a, b, c);
+            }
         }
         Ok(())
     }
 }
 
+/// The value of an expression with numbers (4.7k), parameters, + - * / and parentheses.
+fn eval(text: &str, params: &HashMap<String, f64>) -> Option<f64> {
+    struct P<'a> {
+        t: &'a [u8],
+        i: usize,
+        params: &'a HashMap<String, f64>,
+    }
+    impl P<'_> {
+        fn skip(&mut self) {
+            while self.t.get(self.i).is_some_and(|c| c.is_ascii_whitespace()) {
+                self.i += 1;
+            }
+        }
+        fn sum(&mut self) -> Option<f64> {
+            let mut v = self.product()?;
+            loop {
+                self.skip();
+                match self.t.get(self.i) {
+                    Some(b'+') => {
+                        self.i += 1;
+                        v += self.product()?;
+                    }
+                    Some(b'-') => {
+                        self.i += 1;
+                        v -= self.product()?;
+                    }
+                    _ => return Some(v),
+                }
+            }
+        }
+        fn product(&mut self) -> Option<f64> {
+            let mut v = self.atom()?;
+            loop {
+                self.skip();
+                match self.t.get(self.i) {
+                    Some(b'*') => {
+                        self.i += 1;
+                        v *= self.atom()?;
+                    }
+                    Some(b'/') => {
+                        self.i += 1;
+                        v /= self.atom()?;
+                    }
+                    _ => return Some(v),
+                }
+            }
+        }
+        fn atom(&mut self) -> Option<f64> {
+            self.skip();
+            match self.t.get(self.i)? {
+                b'(' => {
+                    self.i += 1;
+                    let v = self.sum()?;
+                    self.skip();
+                    (self.t.get(self.i) == Some(&b')')).then(|| self.i += 1)?;
+                    Some(v)
+                }
+                b'-' => {
+                    self.i += 1;
+                    self.atom().map(|v| -v)
+                }
+                _ => {
+                    let from = self.i;
+                    while self.t.get(self.i).is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_')) {
+                        // The sign of an exponent belongs to the number: 1e-3.
+                        if matches!(self.t[self.i], b'e' | b'E')
+                            && self.t[from].is_ascii_digit()
+                            && matches!(self.t.get(self.i + 1), Some(b'-' | b'+'))
+                        {
+                            self.i += 1;
+                        }
+                        self.i += 1;
+                    }
+                    let word = std::str::from_utf8(&self.t[from..self.i]).ok()?.to_lowercase();
+                    self.params
+                        .get(&word)
+                        .copied()
+                        .or_else(|| word.starts_with(|c: char| c.is_ascii_digit() || c == '.').then(|| parse_value(&word)).flatten())
+                }
+            }
+        }
+    }
+    let mut p = P { t: text.as_bytes(), i: 0, params };
+    let v = p.sum()?;
+    p.skip();
+    (p.i == text.len() && v.is_finite()).then_some(v)
+}
+
 pub fn parse(text: &str) -> Result<Parsed, String> {
+    parse_with(text, None)
+}
+
+/// Parses a list; `set` gives one parameter a value whatever its `.param` line says.
+fn parse_with(text: &str, set: Option<(&str, f64)>) -> Result<Parsed, String> {
     // Join continuation lines (those that start with +) and drop comments.
     let mut lines: Vec<(usize, String)> = Vec::new();
     for (k, raw) in text.lines().enumerate() {
@@ -284,6 +404,58 @@ pub fn parse(text: &str) -> Result<Parsed, String> {
                 last.1.push_str(more);
             }
             _ => lines.push((k + 1, line.to_string())),
+        }
+    }
+    // Parameters: «.param R=1k C={1/(6.28*R*1k)}», used anywhere as {R} or {2*R}.
+    let mut params: HashMap<String, f64> = HashMap::new();
+    let mut step = None;
+    for (n, line) in &lines {
+        let lower = line.to_lowercase();
+        if let Some(rest) = lower.strip_prefix(".param") {
+            let flat = rest.replace(['{', '}'], " ");
+            let mut names: Vec<(String, String)> = Vec::new();
+            for piece in flat.split('=') {
+                // Each piece is «value of the one before» and then «name of the next».
+                let piece = piece.trim();
+                let (value, name) = match piece.rsplit_once(char::is_whitespace) {
+                    Some((v, name)) if !names.is_empty() => (v.trim(), name.trim()),
+                    _ if names.is_empty() => ("", piece),
+                    _ => (piece, ""),
+                };
+                if let Some(last) = names.last_mut() {
+                    last.1 = if name.is_empty() { piece.to_string() } else { value.to_string() };
+                }
+                if !name.is_empty() {
+                    names.push((name.to_string(), String::new()));
+                }
+            }
+            for (name, value) in names {
+                let v = match set.filter(|s| s.0 == name) {
+                    Some((_, v)) => v,
+                    None => eval(&value, &params).ok_or_else(|| format!("línea {n}: no se puede calcular el parámetro «{name}» («{value}»)"))?,
+                };
+                params.insert(name, v);
+            }
+        } else if lower.starts_with(".step") {
+            let w = words(line);
+            // «.step param R list 1k 2k 5k»
+            let at =
+                w.iter().position(|t| t == "list").ok_or_else(|| format!("línea {n}: de .step solo se admite «.step param NOMBRE list v1 v2 …»"))?;
+            let name = w.get(at.wrapping_sub(1)).filter(|_| at >= 2).ok_or_else(|| format!("línea {n}: a .step le falta el nombre del parámetro"))?;
+            let values: Vec<f64> = w[at + 1..].iter().filter_map(|t| parse_value(t)).collect();
+            step = Some((name.clone(), values));
+        }
+    }
+    if let Some((name, v)) = set {
+        params.insert(name.to_string(), v);
+    }
+    let mut lines: Vec<(usize, String)> =
+        lines.into_iter().filter(|(_, l)| !l.to_lowercase().starts_with(".param") && !l.to_lowercase().starts_with(".step")).collect();
+    for (n, line) in &mut lines {
+        while let Some(open) = line.find('{') {
+            let close = line[open..].find('}').map(|k| open + k).ok_or_else(|| format!("línea {n}: falta cerrar una llave"))?;
+            let v = eval(&line[open + 1..close], &params).ok_or_else(|| format!("línea {n}: no se puede calcular «{}»", &line[open..=close]))?;
+            line.replace_range(open..=close, &format!("{v:e}"));
         }
     }
     let mut models: HashMap<String, Model> = HashMap::new();
@@ -325,8 +497,22 @@ pub fn parse(text: &str) -> Result<Parsed, String> {
             },
         }
     }
-    let mut r = Reader { models: &models, subckts: &subckts, out: Parsed { nodes: vec!["0".into()], ..Default::default() }, couplings: Vec::new() };
+    let mut r = Reader {
+        models: &models,
+        subckts: &subckts,
+        out: Parsed { nodes: vec!["0".into()], step, ..Default::default() },
+        couplings: Vec::new(),
+        senses: Vec::new(),
+    };
     r.lines(&top, "", &HashMap::new(), 0)?;
+    // Sources driven by a current find the voltage source that measures it.
+    for (at, source, n) in std::mem::take(&mut r.senses) {
+        let ctrl = r.out.net.elems.iter().position(|(name, e)| *name == source && matches!(e, Elem::V { .. }));
+        let ctrl = ctrl.ok_or_else(|| format!("línea {n}: la corriente de control debe ser la de una fuente de tensión que exista («{source}»)"))?;
+        if let Some((_, Elem::F { ctrl: c, .. } | Elem::H { ctrl: c, .. })) = r.out.net.elems.get_mut(at) {
+            *c = ctrl;
+        }
+    }
     // Coupled coils become one transformer.
     for (a, b, k, n) in std::mem::take(&mut r.couplings) {
         let find = |name: &str, elems: &[(String, Elem)]| elems.iter().position(|(e, x)| e == name && matches!(x, Elem::L { .. }));
@@ -346,9 +532,36 @@ pub fn parse(text: &str) -> Result<Parsed, String> {
     Ok(out)
 }
 
-/// Parses and runs a list of connections; plots every node (the first eight).
+/// Parses and runs a list of connections; plots every node (the first eight). With a `.step`
+/// line it runs once for each value of the parameter, with all the results together.
 pub fn run(text: &str) -> Result<Output, String> {
     let p = parse(text)?;
+    let Some((name, values)) = p.step.clone() else { return run_one(p) };
+    let mut all: Option<Output> = None;
+    for v in values.iter().take(12) {
+        let tag = format!(" [{name}={}]", format_value(*v, "").replace(' ', ""));
+        let mut out = run_one(parse_with(text, Some((&name, *v)))?)?;
+        match &mut out {
+            Output::Op { lines, .. } => lines.iter_mut().for_each(|l| l.0.push_str(&tag)),
+            Output::Plot { traces, phase, .. } => traces.iter_mut().chain(phase.iter_mut()).for_each(|t| t.name.push_str(&tag)),
+        }
+        all = Some(match (all, out) {
+            (Some(Output::Op { mut lines, pins }), Output::Op { lines: more, .. }) => {
+                lines.extend(more);
+                Output::Op { lines, pins }
+            }
+            (Some(Output::Plot { title, x_name, x_unit, log_x, x, mut traces, mut phase }), Output::Plot { traces: more, phase: more_phase, .. }) => {
+                traces.extend(more);
+                phase.extend(more_phase);
+                Output::Plot { title, x_name, x_unit, log_x, x, traces, phase }
+            }
+            (_, out) => out,
+        });
+    }
+    all.ok_or_else(|| "a .step le faltan los valores".into())
+}
+
+fn run_one(p: Parsed) -> Result<Output, String> {
     let net = &p.net;
     // Nodes inside subcircuits and amplifiers are left out.
     let nodes: Vec<(String, usize)> = (1..net.nodes).filter(|i| !p.nodes[*i].contains('.')).map(|i| (p.nodes[i].clone(), i)).take(8).collect();

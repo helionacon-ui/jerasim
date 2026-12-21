@@ -132,6 +132,20 @@ pub enum Elem {
         l2: f64,
         k: f64,
     },
+    /// A current source worth `gain` times the current of the voltage source `ctrl` (an element).
+    F {
+        p: usize,
+        n: usize,
+        ctrl: usize,
+        gain: f64,
+    },
+    /// A voltage source worth `gain` (in ohms) times the current of the voltage source `ctrl`.
+    H {
+        p: usize,
+        n: usize,
+        ctrl: usize,
+        gain: f64,
+    },
     /// A digital part among the analog ones. It reads its inputs as 0 or 1 at the end of each
     /// step and drives its outputs during the next one, so it answers one step late (its delay).
     /// `ins` and `outs` are nodes, as many as the kind uses; `vh` is the voltage of a 1.
@@ -233,11 +247,19 @@ impl Logic {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Netlist {
     /// How many nodes, ground included.
     pub nodes: usize,
     pub elems: Vec<(String, Elem)>,
+    /// Temperature in °C. Models are given at 27 °C.
+    pub temp: f64,
+}
+
+impl Default for Netlist {
+    fn default() -> Self {
+        Netlist { nodes: 0, elems: Vec::new(), temp: 27.0 }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -449,6 +471,17 @@ pub struct Ac {
 }
 
 impl Netlist {
+    /// The thermal voltage k·T/q at the temperature of the circuit.
+    fn vt(&self) -> f64 {
+        VT * (self.temp + 273.15) / 300.15
+    }
+    /// How many times a saturation current given at 27 °C is at the temperature of the circuit
+    /// (silicon: it doubles about every 6 °C); `n` is the emission coefficient of the junction.
+    fn is_scale(&self, n: f64) -> f64 {
+        let (t, t0) = (self.temp + 273.15, 300.15);
+        ((t / t0).powf(3.0 / n) * (1.11 / (n * 8.617e-5) * (1.0 / t0 - 1.0 / t)).exp()).clamp(1e-12, 1e12)
+    }
+
     /// For each element, the index of its current among the unknowns, and the size of the system.
     fn layout(&self) -> (Vec<Option<usize>>, usize) {
         let mut next = self.nodes.saturating_sub(1);
@@ -457,7 +490,7 @@ impl Netlist {
             .iter()
             .map(|(_, e)| {
                 let count = match e {
-                    Elem::V { .. } | Elem::L { .. } | Elem::OpAmp { .. } | Elem::E { .. } => 1,
+                    Elem::V { .. } | Elem::L { .. } | Elem::OpAmp { .. } | Elem::E { .. } | Elem::H { .. } => 1,
                     Elem::Xfmr { .. } => 2,
                     _ => 0,
                 };
@@ -485,7 +518,7 @@ impl Netlist {
         let (branches, _) = self.layout();
         match &self.elems.get(elem)?.1 {
             Elem::R { a, b, r } => Some((self.volt(sol, *a) - self.volt(sol, *b)) / r),
-            Elem::D { a, k, is, n, bv } => Some(diode(self.volt(sol, *a) - self.volt(sol, *k), *is, n * VT, *bv).0),
+            Elem::D { a, k, is, n, bv } => Some(diode(self.volt(sol, *a) - self.volt(sol, *k), *is * self.is_scale(*n), n * self.vt(), *bv).0),
             Elem::L { .. } => sol.get(branches[elem]?).copied(),
             Elem::V { .. } => sol.get(branches[elem]?).map(|i| -i),
             Elem::I { wave, .. } => Some(wave.at(0.0)),
@@ -545,7 +578,7 @@ impl Netlist {
                     s.rhs(ix(n), i);
                 }
                 Elem::D { a, k, is, n, bv } => {
-                    let (i, g) = diode(at(a) - at(k), is, n * VT, bv);
+                    let (i, g) = diode(at(a) - at(k), is * self.is_scale(n), n * self.vt(), bv);
                     s.controlled(ix(a), ix(k), i, &[(ix(a), ix(k), g)], x);
                 }
                 Elem::E { p, n, cp, cn, gain } => {
@@ -585,8 +618,9 @@ impl Netlist {
                 }
                 Elem::Bjt { c, b, e, pnp, is, bf, br: beta_r } => {
                     let sg = if pnp { -1.0 } else { 1.0 };
-                    let (ibe, gbe) = junction(sg * (at(b) - at(e)), is, VT);
-                    let (ibc, gbc) = junction(sg * (at(b) - at(c)), is, VT);
+                    let is = is * self.is_scale(1.0);
+                    let (ibe, gbe) = junction(sg * (at(b) - at(e)), is, self.vt());
+                    let (ibc, gbc) = junction(sg * (at(b) - at(c)), is, self.vt());
                     let (b_, c_, e_) = (ix(b), ix(c), ix(e));
                     s.controlled(c_, e_, sg * (ibe - ibc), &[(b_, e_, gbe), (b_, c_, -gbc)], x);
                     s.controlled(b_, e_, sg * ibe / bf, &[(b_, e_, gbe / bf)], x);
@@ -597,7 +631,9 @@ impl Netlist {
                     // The pin at the higher voltage (lower, for a P channel) acts as the drain.
                     let (d, src) = if sg * (at(d) - at(src)) < 0.0 { (src, d) } else { (d, src) };
                     let (vgs, vds) = (sg * (at(g) - at(src)), sg * (at(d) - at(src)));
-                    let vov = vgs - vt.abs();
+                    // Hotter: less mobility, and a threshold 2 mV lower for each degree.
+                    let kp = kp * ((self.temp + 273.15) / 300.15).powf(-1.5);
+                    let vov = vgs - (vt.abs() - 2e-3 * (self.temp - 27.0));
                     let (id, gm, gds) = if vov <= 0.0 {
                         (0.0, 0.0, 0.0)
                     } else if vds < vov {
@@ -618,6 +654,19 @@ impl Netlist {
                     s.add(br, ix(p), -g);
                     s.add(br, ix(n), g);
                     s.rhs(br, vsat * th - g * vd);
+                }
+                Elem::F { p, n, ctrl, gain } => {
+                    let c = branches.get(ctrl).copied().flatten();
+                    s.add(ix(p), c, gain);
+                    s.add(ix(n), c, -gain);
+                }
+                Elem::H { p, n, ctrl, gain } => {
+                    let c = branches.get(ctrl).copied().flatten();
+                    s.add(ix(p), br, 1.0);
+                    s.add(ix(n), br, -1.0);
+                    s.add(br, ix(p), 1.0);
+                    s.add(br, ix(n), -1.0);
+                    s.add(br, c, -gain);
                 }
                 Elem::Logic { kind, ins, outs, vh } => {
                     let state = logic.get(k).copied().unwrap_or(0);

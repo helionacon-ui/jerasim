@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 0.8 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 0.9 · digital y analógica")
 
 
 def page(c, doc):
@@ -255,7 +255,7 @@ H2("Piezas")
 table([["Familia", "Piezas", "Valores"],
        ["Básicos", "Tierra, Etiqueta de nudo, Resistencia, Condensador, Bobina, Potenciómetro, Interruptor, Transformador", "Potenciómetro: resistencia total y posición del cursor en %. Interruptor: botón «Abrir / cerrar». Transformador: inductancia de cada devanado (la relación de tensiones es la raíz de su cociente) y acoplamiento."],
        ["Fuentes", "Tensión continua, Senoidal, Pulsos, Triangular, Corriente", "Senoidal y triangular: amplitud, frecuencia y continua. Pulsos: nivel bajo, nivel alto, periodo, ancho y flancos. Con ellas se hace de generador de funciones."],
-       ["Fuentes controladas", "De tensión y de corriente, controladas por tensión", "Ganancia (V/V) o transconductancia (A/V). Los terminales de la izquierda miden; los de la derecha entregan."],
+       ["Fuentes controladas", "De tensión y de corriente, controladas por tensión o por corriente", "Los terminales de la izquierda miden; los de la derecha entregan. En las controladas por corriente, la corriente que se mide es la que pasa de c+ a c− (se ponen en serie, como un amperímetro)."],
        ["Diodos", "Diodo, Zener, LED", "Is, n y tensión de ruptura (Vz en el Zener)."],
        ["Transistores y amplificadores", "NPN, PNP, MOSFET de canal N y P, Amplificador operacional", "Bipolar: beta, Is y beta inversa. MOSFET: Kp, Vt y lambda. Operacional: ganancia, saturación y producto ganancia por ancho de banda (GBW)."],
        ["Medida", "Sonda de tensión, Sonda diferencial, Amperímetro", "La sonda mide respecto a tierra; la diferencial, entre sus dos terminales (+ y −). El amperímetro va en serie."]], [0.2, 0.34, 0.46])
@@ -279,6 +279,12 @@ H2("Multímetro y vatímetro")
 pic("an_vatimetro", "230 V eficaces sobre 100 Ω en serie con una bobina de 100 Ω de reactancia: 264,5 W, 374 VA y factor de potencia 0,707. El multímetro, en V alterna, mide la bobina.", 0.9)
 P("En <b>Punto de trabajo</b> leen el valor de continua. En <b>Transitorio</b> leen la <b>segunda mitad</b> de lo simulado, para dejar pasar el arranque, y en periodos enteros si la señal se repite: «continua» es la media y «alterna» el valor eficaz de lo que queda al quitarla. Simula por tanto varios periodos (en el ejemplo, 200 ms para 50 Hz). En Frecuencia y Barrido no dan lectura.")
 P("El modo <b>Ohmios</b> inyecta 1 mA y mide la tensión que aparece: úsalo con el circuito sin fuentes, como un óhmetro de verdad. En una red con diodos o transistores el resultado depende de esa corriente de prueba.", note)
+H2("Opciones: temperatura y paramétrico")
+pic("an_parametrico", "El mismo filtro RC con tres condensadores (100 n, 220 n y 470 n): una curva por valor.", 0.85)
+P("El botón <b>Opciones</b> de la barra (lleva un punto cuando hay algo puesto) tiene dos cosas:")
+steps(["<b>Temperatura (°C)</b>. Los modelos están dados a 27 °C. Al cambiarla cambian la tensión térmica y la corriente de saturación de diodos y bipolares (un diodo cae unos 2 mV menos por grado) y la movilidad y el umbral de los MOSFET.",
+       "<b>Paramétrico</b>. Escribe el nombre de una pieza (R1, C1, V1…) y los valores a probar separados por espacios. Al simular se repite el análisis con cada valor del primer parámetro de esa pieza y todas las curvas salen juntas, con el valor entre corchetes. Hasta 12 valores. Bórralo para volver al análisis normal."])
+P("<b>Capacidades internas.</b> Diodos, bipolares y MOSFET tienen ahora sus capacidades (de unión, Cbe y Cbc, Cgs y Cgd). Valen 0 si no las pones; al elegir un modelo de la biblioteca se rellenan con valores aproximados. Son las que hacen caer la ganancia de un amplificador a alta frecuencia. Se tratan como condensadores de valor fijo.", note)
 H2("Digital dentro del analógico")
 pic("an_555", "Un 555 como oscilador: la salida (azul) y el condensador (naranja), que sube y baja entre 1/3 y 2/3 de la alimentación.", 0.9)
 P("La familia <b>«Digital (mixto)»</b> son piezas digitales que se ponen en la hoja analógica y se cablean con resistencias, condensadores y fuentes. Leen la tensión de sus entradas como 0 o 1 y sacan 0 V o la «Tensión del 1» (5 V si no la cambias).")
@@ -327,7 +333,11 @@ table([["Línea", "Significado"],
        ["D1 a k MOD", "Diodo de ánodo a y cátodo k, con el modelo MOD (opcional)."],
        ["Q1 c b e MOD", "Transistor bipolar: colector, base, emisor y modelo."],
        ["M1 d g s MOD", "MOSFET: drenador, puerta, fuente y modelo."],
-       [".model MOD NPN(BF=100 IS=1e-14)", "Un modelo. Tipos: D, NPN, PNP, NMOS, PMOS. Parámetros: IS, N, BV, BF, BR, KP, VTO, LAMBDA. Los demás se ignoran."],
+       ["F1 s 0 V1 5", "Fuente de corriente que vale 5 veces la corriente de la fuente de tensión V1. Con H, fuente de tensión (el valor son ohmios). Para medir una corriente cualquiera, pon en su camino una fuente de 0 V."],
+       [".model MOD NPN(BF=100 IS=1e-14)", "Un modelo. Tipos: D, NPN, PNP, NMOS, PMOS. Parámetros: IS, N, BV, CJO, BF, BR, CJE, CJC, KP, VTO, LAMBDA, CGS, CGD. Los demás se ignoran."],
+       [".param R=1k C={1/(6.28*R*1k)}", "Parámetros. Se usan entre llaves en cualquier valor: R1 a b {R}, R2 b 0 {2*R}. Admiten + − * / y paréntesis."],
+       [".step param R list 1k 2k 5k", "Paramétrico: repite el análisis con cada valor del parámetro R (hasta 12) y lo dibuja todo junto."],
+       [".temp 85", "Temperatura en °C (27 si no se dice)."],
        [".op   .tran 20m   .ac dec 20 1 100k   .dc V1 0 5 0.1", "El análisis: uno por lista. Sin ninguno se calcula el punto de trabajo."],
        ["* texto", "Comentario. Una línea que empieza por + continúa la anterior."]], [0.4, 0.6])
 
@@ -366,7 +376,7 @@ H1("8. Lo que todavía no hace")
 P("Para que no haya sorpresas, esto es lo que <b>no</b> hace esta versión:")
 for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, y solo con los símbolos básicos (sin operacionales ni símbolos propios). El conversor está probado con archivos escritos a mano siguiendo el formato, no con una colección de esquemas reales: si uno falla, dímelo. No abre archivos de Multisim (.ms14).",
           "Los modelos son los sencillos de clase: diodo exponencial con ruptura, bipolar de Ebers-Moll, MOSFET cuadrático y operacional con ganancia, saturación y un polo. De un .model de fabricante solo se usan los parámetros que esos modelos tienen; capacidades internas, tiempos de conmutación y temperatura se ignoran. Un .subckt funciona si por dentro usa las piezas admitidas.",
-          "No hay fuentes controladas por corriente (F, H), líneas de transmisión, ni análisis de ruido o paramétrico. En las listas no se admiten parámetros entre llaves ({R}) ni .param.",
+          "Las capacidades internas son de valor fijo (no cambian con la tensión) y no hay tiempos de almacenamiento ni efectos de segunda orden. No hay líneas de transmisión ni análisis de ruido. De .step solo se admite la forma «param NOMBRE list …»; en las expresiones entre llaves no hay funciones (sqrt, exp…).",
           "La mezcla de digital y analógico se hace con las piezas de «Digital (mixto)» de la hoja analógica. Los circuitos de la pestaña Circuito (con sus buses, memorias y bloques propios) no se pueden llevar a la hoja analógica, ni al revés. Las piezas digitales mixtas no tienen retardos ni corrientes de fabricante, y no existen en las listas de conexiones.",
           "Los buses son de 4 u 8 bits (no de un ancho cualquiera). Un bloque propio no se puede abrir para editarlo desde la hoja donde está puesto, ni pasar de un proyecto a otro: se vuelve a guardar desde su circuito. No hay texto libre en la hoja.",
           "El osciloscopio tiene dos canales referidos a tierra (para una tensión entre dos puntos, usa la sonda diferencial) y enseña lo ya simulado: no corre en vivo. No hay analizador lógico, generador de palabras ni analizador de espectro como aparatos (el espectro está en las gráficas)."]:

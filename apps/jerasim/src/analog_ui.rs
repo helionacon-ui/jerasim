@@ -219,6 +219,27 @@ impl AnalogUi {
                         field(ui, "a:", &mut a.to);
                     }
                 }
+                let extras = !a.temp.trim().is_empty() || !a.step_part.trim().is_empty();
+                ui.menu_button(if extras { "Opciones ·" } else { "Opciones" }, |ui| {
+                    egui::Grid::new("an_options").num_columns(2).show(ui, |ui| {
+                        ui.label("Temperatura (°C):");
+                        ui.add(egui::TextEdit::singleline(&mut a.temp).hint_text("27").desired_width(70.0));
+                        ui.end_row();
+                        ui.label("Paramétrico, pieza:");
+                        ui.add(egui::TextEdit::singleline(&mut a.step_part).hint_text("R1").desired_width(70.0));
+                        ui.end_row();
+                        ui.label("valores:");
+                        ui.add(egui::TextEdit::singleline(&mut a.step_values).hint_text("1k 2k 5k").desired_width(140.0));
+                        ui.end_row();
+                    });
+                    ui.label(
+                        RichText::new(
+                            "El paramétrico repite el análisis con cada valor de la pieza y lo dibuja todo junto. Déjalo vacío para no usarlo.",
+                        )
+                        .color(pal.dim)
+                        .small(),
+                    );
+                });
                 if ui.button("▶ Simular").clicked() {
                     self.output = Some(project.analog.run());
                 }
@@ -356,10 +377,10 @@ impl AnalogUi {
                             for m in jerasim_engine::library::MODELS.iter().filter(|m| m.kind == kind) {
                                 if ui.button(format!("{} · {}", m.name, m.about)).clicked() {
                                     let keys: &[&str] = match kind {
-                                        "d" => &["is", "n", "bv"],
-                                        "npn" | "pnp" => &["bf", "is", "br"],
+                                        "d" => &["is", "n", "bv", "cjo"],
+                                        "npn" | "pnp" => &["bf", "is", "br", "cje", "cjc"],
                                         "opamp" => &["gain", "vsat", "gbw"],
-                                        _ => &["kp", "vto", "lambda"],
+                                        _ => &["kp", "vto", "lambda", "cgs", "cgd"],
                                     };
                                     for (i, key) in keys.iter().enumerate() {
                                         if i < p.params.len() {
@@ -1304,15 +1325,21 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
             line(&[(28.5, 12.0), (28.5, 68.0)]);
             line(&[(31.5, 12.0), (31.5, 68.0)]);
         }
-        K::Vcvs | K::Vccs => {
+        K::Vcvs | K::Vccs | K::Cccs | K::Ccvs => {
             line(&[(0.0, 10.0), (14.0, 10.0)]);
             line(&[(0.0, 50.0), (14.0, 50.0)]);
-            text(21.0, 10.0, "+");
-            text(21.0, 50.0, "−");
+            if matches!(p.kind, K::Cccs | K::Ccvs) {
+                // The current to follow goes through, from c+ to c-.
+                line(&[(14.0, 10.0), (14.0, 50.0)]);
+                filled(&[(14.0, 36.0), (10.0, 28.0), (18.0, 28.0)]);
+            } else {
+                text(21.0, 10.0, "+");
+                text(21.0, 50.0, "−");
+            }
             line(&[(80.0, 10.0), (60.0, 10.0), (60.0, 14.0)]);
             line(&[(60.0, 46.0), (60.0, 50.0), (80.0, 50.0)]);
             painter.add(egui::Shape::convex_polygon(vec![m(60.0, 14.0), m(76.0, 30.0), m(60.0, 46.0), m(44.0, 30.0)], pal.part_fill, stroke));
-            if p.kind == K::Vcvs {
+            if matches!(p.kind, K::Vcvs | K::Ccvs) {
                 text(60.0, 23.0, "+");
                 text(60.0, 37.0, "−");
             } else {

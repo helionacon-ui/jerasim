@@ -295,6 +295,7 @@ fn divider_and_superposition_by_hand() {
     // 10 V through 1k and 2 mA into a node with 1k to ground: (10/1k + 2m) / (2/1k) = 6 V.
     let net = Netlist {
         nodes: 3,
+        temp: 27.0,
         elems: vec![
             ("V1".into(), Elem::V { p: 1, n: 0, wave: Wave::Dc(10.0), ac: 0.0 }),
             ("R1".into(), Elem::R { a: 1, b: 2, r: 1e3 }),
@@ -328,6 +329,7 @@ fn diode_and_rectifier() {
     // 5 V, 1k and a diode: about 0.7 V across it, and Kirchhoff holds.
     let net = Netlist {
         nodes: 3,
+        temp: 27.0,
         elems: vec![
             ("V1".into(), Elem::V { p: 1, n: 0, wave: Wave::Dc(5.0), ac: 0.0 }),
             ("R1".into(), Elem::R { a: 1, b: 2, r: 1e3 }),
@@ -369,6 +371,7 @@ fn transistor_amplifiers() {
     // MOSFET in saturation: Id = Kp/2·(Vgs − Vt)² = 1m·(3 − 1)² = 4 mA → Vd = 10 − 1k·4m = 6 V.
     let net = Netlist {
         nodes: 4,
+        temp: 27.0,
         elems: vec![
             ("VDD".into(), Elem::V { p: 1, n: 0, wave: Wave::Dc(10.0), ac: 0.0 }),
             ("VG".into(), Elem::V { p: 2, n: 0, wave: Wave::Dc(3.0), ac: 0.0 }),
@@ -407,6 +410,7 @@ fn rlc_resonates_where_it_should() {
     let step = Wave::Pulse { v1: 0.0, v2: 1e-3, delay: 0.0, rise: 1e-6, fall: 1e-6, width: 1.0, period: 0.0 };
     let net = Netlist {
         nodes: 2,
+        temp: 27.0,
         elems: vec![
             ("C1".into(), Elem::C { a: 1, b: 0, c: 1e-6 }),
             ("L1".into(), Elem::L { a: 1, b: 0, l: 10e-3 }),
@@ -1202,4 +1206,87 @@ fn digital_parts_work_among_analog_ones() {
     let (x, h) = trace(&out, "V(h)");
     let flip = x[h.iter().position(|v| *v < 2.5).unwrap()];
     assert!((flip - 10.0 / 3.0).abs() < 0.06, "{flip}");
+}
+
+// ---------------------------------------------------------------- a more faithful engine
+
+#[test]
+fn the_engine_knows_temperature_parameters_and_current_controlled_sources() {
+    let op = |text: &str| match spice::run(text).unwrap() {
+        Output::Op { lines, .. } => lines,
+        _ => panic!(),
+    };
+    let value =
+        |lines: &[(String, String)], name: &str| lines.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("{name} in {lines:?}")).1.clone();
+    // F and H follow the current of a voltage source: 1 mA in, 5 mA and 2 V out.
+    let lines = op("V1 1 0 1\nR1 1 2 1k\nVs 2 0 0\nF1 0 3 Vs 5\nR2 3 0 1k\nH1 4 0 Vs 2k\nR3 4 0 1k\n.op");
+    assert_eq!((value(&lines, "V(3)"), value(&lines, "V(4)")), ("5 V".to_string(), "2 V".to_string()));
+    // Parameters and expressions in braces: a divider of R over 2R gives two thirds.
+    let lines = op(".param R=1k Vin={2*3}\nV1 a 0 {Vin}\nR1 a b {R}\nR2 b 0 {2*R}\n.op");
+    assert_eq!(value(&lines, "V(b)"), "4 V");
+    // .step tries each value and names the results.
+    let lines = op(".param R=1k\n.step param R list 1k 3k\nV1 a 0 8\nR1 a b 1k\nR2 b 0 {R}\n.op");
+    assert_eq!((value(&lines, "V(b) [r=1k]"), value(&lines, "V(b) [r=3k]")), ("4 V".to_string(), "6 V".to_string()));
+    // A diode at 1 mA drops about 2 mV less for each degree.
+    let drop = |temp: &str| {
+        let lines = op(&format!("I1 0 a 1m\nD1 a 0 D\n.temp {temp}\n.op"));
+        parse_value(&value(&lines, "V(a)").replace(' ', "")).unwrap() * 1e3
+    };
+    let per_degree = (drop("77") - drop("27")) / 50.0;
+    assert!((-2.6..=-1.4).contains(&per_degree), "{per_degree} mV/°C ({} at 27 °C)", drop("27"));
+
+    // On the sheet: the same divider tried with two values, and a current mirror made of a
+    // current-controlled source.
+    use jerasim_engine::schematic::{PartKind as K, Schematic};
+    let mut s = Schematic::default();
+    let (v, r1, r2, g, f, r3) = (
+        s.add(K::Vdc, [0.0, 0.0]),
+        s.add(K::Resistor, [0.0, 0.0]),
+        s.add(K::Resistor, [0.0, 0.0]),
+        s.add(K::Ground, [0.0, 0.0]),
+        s.add(K::Cccs, [0.0, 0.0]),
+        s.add(K::Resistor, [0.0, 0.0]),
+    );
+    let pr = s.add(K::Probe, [0.0, 0.0]);
+    s.part_mut(pr).unwrap().label = "sal".into();
+    s.part_mut(v).unwrap().params = vec!["8".into()];
+    s.part_mut(f).unwrap().params = vec!["2".into()];
+    // 8 V over R1 + R2 through the sensing pins; twice that current into R3.
+    for (a, b) in [
+        ((v, 0), (r1, 0)),
+        ((r1, 1), (f, 0)),
+        ((f, 1), (r2, 0)),
+        ((r2, 1), (g, 0)),
+        ((v, 1), (g, 0)),
+        ((f, 2), (g, 0)),
+        ((f, 3), (r3, 0)),
+        ((r3, 1), (g, 0)),
+        ((pr, 0), (r3, 0)),
+    ] {
+        s.connect(a, b);
+    }
+    let Output::Op { lines, .. } = s.run().unwrap() else { panic!() };
+    assert_eq!(value(&lines, "V(sal)"), "8 V");
+    s.analysis.step_part = "R2".into();
+    s.analysis.step_values = "1k 3k".into();
+    let Output::Op { lines, .. } = s.run().unwrap() else { panic!() };
+    assert_eq!((value(&lines, "V(sal) [R2=1k]"), value(&lines, "V(sal) [R2=3k]")), ("8 V".to_string(), "4 V".to_string()));
+    // Temperature on the sheet, and a capacitance inside a transistor that takes gain away
+    // at high frequency.
+    let mut amp = analog("emisor común");
+    amp.analysis.kind = jerasim_engine::schematic::AnKind::Ac;
+    amp.analysis.f1 = "1k".into();
+    amp.analysis.f2 = "10Meg".into();
+    let top = |s: &Schematic| match s.run().unwrap() {
+        Output::Plot { traces, .. } => (traces.last().unwrap().y[0], *traces.last().unwrap().y.last().unwrap()),
+        _ => panic!(),
+    };
+    let plain = top(&amp);
+    let q = amp.parts.iter().position(|p| p.kind == K::Npn).unwrap();
+    amp.parts[q].params.resize(5, "0".into());
+    amp.parts[q].params[4] = "100p".into();
+    let slow = top(&amp);
+    assert!((plain.0 - slow.0).abs() < 0.5 && slow.1 < plain.1 - 6.0, "{plain:?} {slow:?}");
+    amp.analysis.temp = "caliente".into();
+    assert!(amp.run().unwrap_err().contains("temperatura"));
 }
