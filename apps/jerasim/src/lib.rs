@@ -790,7 +790,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Archivos",
-        "En Android los proyectos (.jsim) se guardan en la carpeta propia de la app, sin pedir permisos. Para sacarlos: «Guardar como» y «Guardar y copiar a Descargas». Para meterlos: «Abrir con JeraSim» desde el gestor de archivos, la carpeta Descargas/JeraSim o el cable USB. Lo que tengas en pantalla se conserva aunque cierres la app. También se abren esquemas .asc (se convierten a lista de conexiones), listas .cir y archivos de modelos .lib, que se añaden a la lista. Deshacer y Rehacer recorren los últimos cambios. En la versión web, «Guardar» descarga el archivo y «Abrir» deja elegir uno del dispositivo.",
+        "En Android los proyectos (.jsim) se guardan en la carpeta propia de la app, sin pedir permisos. Para sacarlos: «Guardar como» y «Guardar y copiar a Descargas». Para meterlos: «Abrir con JeraSim» desde el gestor de archivos, la carpeta Descargas/JeraSim o el cable USB. Lo que tengas en pantalla se conserva aunque cierres la app. También se abren esquemas .asc (se convierten a lista de conexiones), listas .cir y archivos de modelos .lib, que se añaden a la lista. Deshacer y Rehacer recorren los últimos cambios. Con «Seleccionar varios» se tocan o se rodean varias piezas para moverlas, copiarlas, pegarlas o borrarlas juntas. En la versión web, «Guardar» descarga el archivo y «Abrir» deja elegir uno del dispositivo.",
     ),
 ];
 

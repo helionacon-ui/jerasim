@@ -241,6 +241,41 @@ impl Circuit {
         self.comps.retain(|c| c.id != id);
         self.wires.retain(|w| w.from.0 != id && w.to.0 != id);
     }
+    /// These parts and the wires among them, to paste somewhere else.
+    pub fn copy(&self, ids: &[u32]) -> Circuit {
+        Circuit {
+            comps: self.comps.iter().filter(|c| ids.contains(&c.id)).cloned().collect(),
+            wires: self.wires.iter().filter(|w| ids.contains(&w.from.0) && ids.contains(&w.to.0)).copied().collect(),
+            next_id: 0,
+        }
+    }
+
+    /// Adds a copy of `clip`, moved by `offset`. Returns the new parts.
+    pub fn paste(&mut self, clip: &Circuit, offset: [f32; 2]) -> Vec<u32> {
+        let mut map: Vec<(u32, u32)> = Vec::new();
+        for old in &clip.comps {
+            // Names of switches and LEDs are how the truth table tells them apart: a copy gets its own.
+            let taken = self.comps.iter().any(|c| c.label == old.label);
+            let label = if taken && !old.label.is_empty() {
+                (2..).map(|k| format!("{}{k}", old.label)).find(|l| !self.comps.iter().any(|c| c.label == *l)).unwrap_or_default()
+            } else {
+                old.label.clone()
+            };
+            let id = self.add(old.kind, [old.pos[0] + offset[0], old.pos[1] + offset[1]], &label);
+            if let Some(c) = self.comp_mut(id) {
+                (c.on, c.period, c.mem) = (old.on, old.period, old.mem.clone());
+            }
+            map.push((old.id, id));
+        }
+        let new = |id: u32| map.iter().find(|m| m.0 == id).map(|m| m.1);
+        for w in &clip.wires {
+            if let (Some(a), Some(b)) = (new(w.from.0), new(w.to.0)) {
+                self.connect((a, w.from.1), (b, w.to.1));
+            }
+        }
+        map.into_iter().map(|m| m.1).collect()
+    }
+
     /// Drops wires that point at pins that are no longer there.
     pub fn prune(&mut self) {
         let comps = &self.comps;

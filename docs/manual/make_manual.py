@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 0.4 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 0.5 · digital y analógica")
 
 
 def page(c, doc):
@@ -221,9 +221,16 @@ steps(["Pulsa una pieza de la lista (en móvil, antes <b>+ Componente</b>) y arr
        "Pon siempre una <b>Tierra</b> unida al circuito: es el punto de 0 V. Sin ella no se puede simular.",
        "Pon una <b>Sonda de tensión</b> en cada punto que quieras medir y dale nombre (ent, sal). Sin sondas se miden todos los nudos."])
 P("Los valores se escriben como en clase: <b>4.7k</b>, <b>100n</b>, <b>2.2u</b>, <b>10m</b>, <b>1Meg</b>. Cuidado: <b>m</b> es mili y <b>M</b> o <b>Meg</b> es mega.", note)
+H2("Varias piezas a la vez")
+steps(["Activa <b>Seleccionar varios</b> (abajo a la izquierda).",
+       "Toca las piezas que quieras, o arrastra el dedo por la hoja para rodearlas con un recuadro.",
+       "Arrastra una de ellas y se mueven todas, con sus cables.",
+       "Abajo aparecen <b>Copiar</b>, <b>Duplicar</b>, <b>Quitar cables</b> y <b>Borrar</b> para el grupo. Lo copiado se pega con <b>Pegar</b>, también en otro proyecto.",
+       "Vuelve a tocar <b>Seleccionar varios</b> para seguir trabajando pieza a pieza (con él activo, arrastrar la hoja no la mueve)."])
+P("Funciona igual en la pestaña Circuito. Una <b>Etiqueta de nudo</b> da nombre a un punto: todas las etiquetas con el mismo nombre son el mismo nudo, sin cable entre ellas (por ejemplo «vcc» en varios sitios).", note)
 H2("Piezas")
 table([["Familia", "Piezas", "Valores"],
-       ["Básicos", "Tierra, Resistencia, Condensador, Bobina, Potenciómetro, Interruptor, Transformador", "Potenciómetro: resistencia total y posición del cursor en %. Interruptor: botón «Abrir / cerrar». Transformador: inductancia de cada devanado (la relación de tensiones es la raíz de su cociente) y acoplamiento."],
+       ["Básicos", "Tierra, Etiqueta de nudo, Resistencia, Condensador, Bobina, Potenciómetro, Interruptor, Transformador", "Potenciómetro: resistencia total y posición del cursor en %. Interruptor: botón «Abrir / cerrar». Transformador: inductancia de cada devanado (la relación de tensiones es la raíz de su cociente) y acoplamiento."],
        ["Fuentes", "Tensión continua, Senoidal, Pulsos, Triangular, Corriente", "Senoidal y triangular: amplitud, frecuencia y continua. Pulsos: nivel bajo, nivel alto, periodo, ancho y flancos. Con ellas se hace de generador de funciones."],
        ["Fuentes controladas", "De tensión y de corriente, controladas por tensión", "Ganancia (V/V) o transconductancia (A/V). Los terminales de la izquierda miden; los de la derecha entregan."],
        ["Diodos", "Diodo, Zener, LED", "Is, n y tensión de ruptura (Vz en el Zener)."],
@@ -306,7 +313,7 @@ for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, 
           "Los modelos son los sencillos de clase: diodo exponencial con ruptura, bipolar de Ebers-Moll, MOSFET cuadrático y operacional con ganancia, saturación y un polo. De un .model de fabricante solo se usan los parámetros que esos modelos tienen; capacidades internas, tiempos de conmutación y temperatura se ignoran. Un .subckt funciona si por dentro usa las piezas admitidas.",
           "No hay fuentes controladas por corriente (F, H), líneas de transmisión, ni análisis de ruido o paramétrico. En las listas no se admiten parámetros entre llaves ({R}) ni .param.",
           "No se pueden mezclar piezas digitales y analógicas en un mismo circuito: son dos pestañas separadas.",
-          "En la parte digital los cables son de un bit (no hay buses) y no hay subcircuitos. No hay selección múltiple ni copiar y pegar entre proyectos (sí Duplicar una pieza).",
+          "En la parte digital los cables son de un bit (no hay buses) y no hay subcircuitos. No hay texto libre en la hoja.",
           "Los instrumentos son las sondas, el amperímetro y las gráficas con cursores y medidas; no hay un osciloscopio ni un multímetro como aparatos aparte."]:
     story.append(Paragraph(t, step, bulletText="•"))
 

@@ -23,7 +23,8 @@ abren los mismos archivos.
 - **Ejemplos por asignatura** (38): siguen los temas de los Apuntes de Análisis de circuitos,
   Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación
   electrónica, Electrónica digital y Regulación automática, con enlace a la guía de cada tema.
-- **Deshacer/rehacer** en toda la app y duplicar piezas.
+- **Edición**: deshacer/rehacer, selección múltiple (tocando o con recuadro), mover en grupo,
+  copiar, pegar y duplicar, y etiquetas de nudo.
 - **Archivos** `.jsim` en la carpeta propia de la app (sin permisos), copia a Descargas/JeraSim,
   «Abrir con JeraSim» y cable USB.
 

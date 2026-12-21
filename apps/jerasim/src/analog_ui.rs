@@ -22,7 +22,11 @@ enum Sub {
 pub struct AnalogUi {
     sub: Sub,
     view: View,
-    sel: Option<u32>,
+    sel: Vec<u32>,
+    /// Touching parts adds them to the selection, and dragging the sheet draws a box around them.
+    multi: bool,
+    band: Option<(Pos2, Pos2)>,
+    clip: Option<Schematic>,
     wire_from: Option<(u32, u8)>,
     routed: Option<(u64, Routed)>,
     output: Option<Result<Output, String>>,
@@ -36,7 +40,10 @@ impl Default for AnalogUi {
         AnalogUi {
             sub: Sub::Sheet,
             view: View::default(),
-            sel: None,
+            sel: Vec::new(),
+            multi: false,
+            band: None,
+            clip: None,
             wire_from: None,
             routed: None,
             output: None,
@@ -94,7 +101,8 @@ fn routes(s: &Schematic) -> Routed {
 
 impl AnalogUi {
     pub fn reset(&mut self) {
-        self.sel = None;
+        self.sel.clear();
+        self.band = None;
         self.wire_from = None;
         self.output = None;
         self.fit = true;
@@ -133,7 +141,7 @@ impl AnalogUi {
         let n = s.parts.len() as f32;
         pos[0] += (n % 5.0) * 20.0 - 40.0;
         pos[1] += (n % 7.0) * 20.0 - 60.0;
-        self.sel = Some(s.add(kind, pos));
+        self.sel = vec![s.add(kind, pos)];
         self.picker_open = false;
     }
 
@@ -266,7 +274,37 @@ impl AnalogUi {
                     }
                     return;
                 }
-                let Some(id) = self.sel.filter(|id| s.part(*id).is_some()) else {
+                self.sel.retain(|id| s.part(*id).is_some());
+                ui.toggle_value(&mut self.multi, "Seleccionar varios")
+                    .on_hover_text("Toca piezas para añadirlas, o arrastra en la hoja para rodearlas");
+                if let Some(clip) = self.clip.as_ref().filter(|_| self.sel.len() != 1)
+                    && ui.button(format!("Pegar ({})", clip.parts.len())).clicked()
+                {
+                    self.sel = s.paste(clip, [40.0, 40.0]);
+                }
+                if self.sel.len() > 1 {
+                    ui.label(RichText::new(format!("{} piezas", self.sel.len())).strong());
+                    if ui.button("Copiar").clicked() {
+                        self.clip = Some(s.copy(&self.sel));
+                    }
+                    if ui.button("Duplicar").clicked() {
+                        let copy = s.copy(&self.sel);
+                        self.sel = s.paste(&copy, [40.0, 40.0]);
+                    }
+                    if ui.button("Quitar cables").clicked() {
+                        s.wires.retain(|w| !self.sel.contains(&w.a.0) && !self.sel.contains(&w.b.0));
+                    }
+                    if ui.button("Borrar").clicked() {
+                        for id in std::mem::take(&mut self.sel) {
+                            s.remove(id);
+                        }
+                    }
+                    if ui.button("Quitar selección").clicked() {
+                        self.sel.clear();
+                    }
+                    return;
+                }
+                let Some(id) = self.sel.first().copied() else {
                     ui.label(
                         RichText::new("Toca un terminal y luego otro para unirlos. Toca una pieza para cambiar su valor o girarla.").color(pal.dim),
                     );
@@ -275,6 +313,7 @@ impl AnalogUi {
                 let mut delete = false;
                 let mut unwire = false;
                 let mut duplicate = false;
+                let mut copy = false;
                 if let Some(p) = s.part_mut(id) {
                     ui.label(RichText::new(p.kind.title()).strong());
                     if p.kind != PartKind::Ground {
@@ -318,22 +357,25 @@ impl AnalogUi {
                         p.rot = (p.rot + 1) % 4;
                     }
                     duplicate = ui.button("Duplicar").clicked();
+                    if ui.button("Copiar").clicked() {
+                        copy = true;
+                    }
                     unwire = ui.button("Quitar cables").clicked();
                     delete = ui.button("Borrar").clicked();
                 }
                 if unwire {
                     s.wires.retain(|w| w.a.0 != id && w.b.0 != id);
                 }
-                if duplicate && let Some(old) = s.part(id).cloned() {
-                    let new = s.add(old.kind, [old.pos[0] + 30.0, old.pos[1] + 30.0]);
-                    if let Some(p) = s.part_mut(new) {
-                        (p.rot, p.params, p.model) = (old.rot, old.params, old.model);
-                    }
-                    self.sel = Some(new);
+                if copy {
+                    self.clip = Some(s.copy(&[id]));
+                }
+                if duplicate {
+                    let one = s.copy(&[id]);
+                    self.sel = s.paste(&one, [30.0, 30.0]);
                 }
                 if delete {
                     s.remove(id);
-                    self.sel = None;
+                    self.sel.clear();
                 }
             });
         });
@@ -370,11 +412,30 @@ impl AnalogUi {
         }
         self.fit = false;
         self.view.handle_zoom(ui, rect);
-        if bg.dragged() {
+        if self.multi {
+            // Dragging on the sheet draws a box: what it touches is selected.
+            if let Some(p) = bg.interact_pointer_pos().filter(|_| bg.dragged()) {
+                // From where the finger went down, not from where the drag was first noticed.
+                let start = self.band.map(|b| b.0).or(ui.input(|i| i.pointer.press_origin())).unwrap_or(p);
+                self.band = Some((start, p));
+            }
+            if bg.drag_stopped()
+                && let Some((a, b)) = self.band.take()
+            {
+                let area = Rect::from_two_pos(a, b);
+                for p in &s.parts {
+                    let size = p.size();
+                    let body = Rect::from_min_size(self.view.screen(rect.min, origin(p)), Vec2::new(size[0], size[1]) * self.view.zoom);
+                    if area.intersects(body) && !self.sel.contains(&p.id) {
+                        self.sel.push(p.id);
+                    }
+                }
+            }
+        } else if bg.dragged() {
             self.view.pan += bg.drag_delta();
         }
         if bg.clicked() {
-            self.sel = None;
+            self.sel.clear();
             self.wire_from = None;
         }
         let painter = ui.painter_at(rect);
@@ -427,7 +488,7 @@ impl AnalogUi {
             let size = p.size();
             let body = Rect::from_min_size(to(origin(p)), Vec2::new(size[0], size[1]) * z);
             let resp = ui.interact(body, ui.scope_id().with(("an_part", p.id)), Sense::click_and_drag());
-            let selected = self.sel == Some(p.id);
+            let selected = self.sel.contains(&p.id);
             draw_part(&painter, pal, p, &to, z, selected);
             let pin_volt = |pin: u8| volts.iter().find(|v| v.0 == (p.id, pin)).map(|v| v.1);
             let reading = match p.kind {
@@ -444,19 +505,33 @@ impl AnalogUi {
                     pal.ok,
                 );
             }
+            // A selected part drags the whole selection with it.
+            let id = s.parts[i].id;
+            let group = selected && self.sel.len() > 1;
             if resp.dragged() {
                 let d = resp.drag_delta() / z;
-                let p = &mut s.parts[i];
-                p.pos[0] += d.x;
-                p.pos[1] += d.y;
+                for p in s.parts.iter_mut().filter(|p| p.id == id || (group && self.sel.contains(&p.id))) {
+                    p.pos[0] += d.x;
+                    p.pos[1] += d.y;
+                }
             }
             if resp.drag_stopped() {
-                let p = &mut s.parts[i];
-                p.pos = origin(p);
+                for p in s.parts.iter_mut().filter(|p| p.id == id || (group && self.sel.contains(&p.id))) {
+                    p.pos = origin(p);
+                }
             }
             if resp.clicked() {
-                self.sel = Some(s.parts[i].id);
+                if !self.multi {
+                    self.sel = vec![id];
+                } else if let Some(k) = self.sel.iter().position(|x| *x == id) {
+                    self.sel.remove(k);
+                } else {
+                    self.sel.push(id);
+                }
             }
+        }
+        if let Some((a, b)) = self.band {
+            painter.rect(Rect::from_two_pos(a, b), 0.0, pal.accent.gamma_multiply(0.12), Stroke::new(1.2, pal.accent), egui::StrokeKind::Middle);
         }
 
         // Terminals, on top so they take the touch.
@@ -1015,6 +1090,11 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
             text(18.0, 50.0, "−");
             text(26.0, 30.0, &p.label);
         }
+        K::Label => {
+            line(&[(0.0, 10.0), (8.0, 10.0)]);
+            painter.add(egui::Shape::closed_line(vec![m(8.0, 10.0), m(15.0, 2.0), m(40.0, 2.0), m(40.0, 18.0), m(15.0, 18.0)], stroke));
+            text(27.0, 10.0, &p.label);
+        }
         K::Probe => {
             line(&[(0.0, 10.0), (8.0, 10.0)]);
             painter.add(egui::Shape::convex_polygon(
@@ -1032,7 +1112,7 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
         }
     }
     // The name and the value, beside the part where they do not cover its pins.
-    if !matches!(p.kind, K::Ground | K::Probe | K::ProbeDiff) {
+    if !matches!(p.kind, K::Ground | K::Label | K::Probe | K::ProbeDiff) {
         let size = p.size();
         let body = Rect::from_min_size(to(o), Vec2::new(size[0], size[1]) * z);
         let summary = p.summary();

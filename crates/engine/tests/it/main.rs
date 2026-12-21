@@ -800,3 +800,44 @@ fn digital_examples_do_what_their_names_say() {
     assert_eq!(logic::sop_text(&g, &vars(3)).split(" + ").count(), 3);
     assert_eq!(g.iter().map(|x| x.literals(3)).sum::<u32>(), 6);
 }
+
+#[test]
+fn copies_keep_their_wires_and_labels_join_nodes() {
+    use PartKind as K;
+    // Copying the divider's two resistors and pasting them: two new parts, wired the same way.
+    let mut s = analog("Divisor de tensión");
+    let ids: Vec<u32> = s.parts.iter().filter(|p| p.kind == K::Resistor).map(|p| p.id).collect();
+    let clip = s.copy(&ids);
+    assert_eq!((clip.parts.len(), clip.wires.len()), (2, 1));
+    let (parts, wires) = (s.parts.len(), s.wires.len());
+    let new = s.paste(&clip, [40.0, 40.0]);
+    assert_eq!((s.parts.len(), s.wires.len(), new.len()), (parts + 2, wires + 1, 2));
+    let labels: Vec<&str> = s.parts.iter().filter(|p| p.kind == K::Resistor).map(|p| p.label.as_str()).collect();
+    assert_eq!(labels, vec!["R1", "R2", "R3", "R4"]);
+    assert!(s.run().is_ok());
+    // Node labels: a divider with no wire between the source and the first resistor, only the name «vcc».
+    let mut s = Schematic::default();
+    let v = s.add(K::Vdc, [0.0, 0.0]);
+    let (r1, r2, g) = (s.add(K::Resistor, [100.0, 0.0]), s.add(K::Resistor, [200.0, 0.0]), s.add(K::Ground, [0.0, 100.0]));
+    let (l1, l2, other) = (s.add(K::Label, [0.0, 0.0]), s.add(K::Label, [0.0, 0.0]), s.add(K::Label, [0.0, 0.0]));
+    for (id, name) in [(l1, "vcc"), (l2, "vcc"), (other, "medio")] {
+        s.part_mut(id).unwrap().label = name.into();
+    }
+    s.part_mut(v).unwrap().params[0] = "9".into();
+    for (a, b) in [((v, 0), (l1, 0)), ((l2, 0), (r1, 0)), ((r1, 1), (r2, 0)), ((r2, 1), (g, 0)), ((v, 1), (g, 0)), ((other, 0), (r1, 1))] {
+        s.connect(a, b);
+    }
+    let Output::Op { lines, .. } = s.run().unwrap() else { panic!() };
+    assert!(
+        lines.contains(&("V(vcc)".to_string(), "9 V".to_string())) && lines.contains(&("V(medio)".to_string(), "4.5 V".to_string())),
+        "{lines:?}"
+    );
+    // Digital: a pasted copy of the half adder is a second half adder, with names of its own.
+    let mut c = example("Semisumador").circuit;
+    let all: Vec<u32> = c.comps.iter().map(|x| x.id).collect();
+    let clip = c.copy(&all);
+    c.paste(&clip, [0.0, 300.0]);
+    let t = truth_table(&c).unwrap();
+    assert_eq!((t.inputs.len(), t.outputs.len()), (4, 4));
+    assert!(t.inputs.contains(&"A2".to_string()) && t.outputs.contains(&"S2".to_string()));
+}

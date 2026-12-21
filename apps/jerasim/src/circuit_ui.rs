@@ -13,7 +13,11 @@ use std::hash::{Hash, Hasher};
 
 pub struct CircuitUi {
     view: View,
-    sel: Option<u32>,
+    sel: Vec<u32>,
+    /// Touching parts adds them to the selection, and dragging the sheet draws a box around them.
+    multi: bool,
+    band: Option<(Pos2, Pos2)>,
+    clip: Option<Circuit>,
     /// An output pin picked as the start of a wire.
     wire_from: Option<(u32, u8)>,
     sim: Option<Sim>,
@@ -34,7 +38,10 @@ impl Default for CircuitUi {
     fn default() -> Self {
         CircuitUi {
             view: View::default(),
-            sel: None,
+            sel: Vec::new(),
+            multi: false,
+            band: None,
+            clip: None,
             wire_from: None,
             sim: None,
             sim_key: 0,
@@ -187,7 +194,8 @@ impl CircuitUi {
     }
 
     pub fn reset(&mut self) {
-        self.sel = None;
+        self.sel.clear();
+        self.band = None;
         self.wire_from = None;
         self.sim = None;
         self.running = false;
@@ -207,7 +215,7 @@ impl CircuitUi {
             Kind::Clock => "CLK".into(),
             _ => String::new(),
         };
-        self.sel = Some(c.add(kind, pos, &label));
+        self.sel = vec![c.add(kind, pos, &label)];
         self.picker_open = false;
     }
 
@@ -298,7 +306,34 @@ impl CircuitUi {
                     }
                     return;
                 }
-                let Some(id) = self.sel.filter(|id| c.comp(*id).is_some()) else {
+                self.sel.retain(|id| c.comp(*id).is_some());
+                ui.toggle_value(&mut self.multi, "Seleccionar varios")
+                    .on_hover_text("Toca piezas para añadirlas, o arrastra en la hoja para rodearlas");
+                if let Some(clip) = self.clip.as_ref().filter(|_| self.sel.len() != 1)
+                    && ui.button(format!("Pegar ({})", clip.comps.len())).clicked()
+                {
+                    self.sel = c.paste(clip, [40.0, 40.0]);
+                }
+                if self.sel.len() > 1 {
+                    ui.label(RichText::new(format!("{} piezas", self.sel.len())).strong());
+                    if ui.button("Copiar").clicked() {
+                        self.clip = Some(c.copy(&self.sel));
+                    }
+                    if ui.button("Duplicar").clicked() {
+                        let copy = c.copy(&self.sel);
+                        self.sel = c.paste(&copy, [40.0, 40.0]);
+                    }
+                    if ui.button("Borrar").clicked() {
+                        for id in std::mem::take(&mut self.sel) {
+                            c.remove(id);
+                        }
+                    }
+                    if ui.button("Quitar selección").clicked() {
+                        self.sel.clear();
+                    }
+                    return;
+                }
+                let Some(id) = self.sel.first().copied() else {
                     ui.label(
                         RichText::new(
                             "Toca una salida (derecha) y luego una entrada (izquierda) para unirlas. Toca una entrada para quitarle el cable.",
@@ -308,6 +343,7 @@ impl CircuitUi {
                     return;
                 };
                 let mut delete = false;
+                let mut copy = false;
                 let mut duplicate = false;
                 let mut resize: Option<Kind> = None;
                 if let Some(x) = c.comp_mut(id) {
@@ -345,6 +381,9 @@ impl CircuitUi {
                         _ => {}
                     }
                     duplicate = ui.button("Duplicar").clicked();
+                    if ui.button("Copiar").clicked() {
+                        copy = true;
+                    }
                     if ui.button("Borrar").clicked() {
                         delete = true;
                     }
@@ -355,16 +394,16 @@ impl CircuitUi {
                 if resize.is_some() {
                     c.prune();
                 }
-                if duplicate && let Some(old) = c.comp(id).cloned() {
-                    let new = c.add(old.kind, [old.pos[0] + 30.0, old.pos[1] + 30.0], "");
-                    if let Some(x) = c.comp_mut(new) {
-                        (x.period, x.mem, x.on) = (old.period, old.mem, old.on);
-                    }
-                    self.sel = Some(new);
+                if copy {
+                    self.clip = Some(c.copy(&[id]));
+                }
+                if duplicate {
+                    let one = c.copy(&[id]);
+                    self.sel = c.paste(&one, [30.0, 30.0]);
                 }
                 if delete {
                     c.remove(id);
-                    self.sel = None;
+                    self.sel.clear();
                 }
             });
         });
@@ -415,11 +454,29 @@ impl CircuitUi {
         }
         self.fit = false;
         self.view.handle_zoom(ui, rect);
-        if bg.dragged() {
+        if self.multi {
+            // Dragging on the sheet draws a box: what it touches is selected.
+            if let Some(p) = bg.interact_pointer_pos().filter(|_| bg.dragged()) {
+                // From where the finger went down, not from where the drag was first noticed.
+                let start = self.band.map(|b| b.0).or(ui.input(|i| i.pointer.press_origin())).unwrap_or(p);
+                self.band = Some((start, p));
+            }
+            if bg.drag_stopped()
+                && let Some((a, b)) = self.band.take()
+            {
+                let area = Rect::from_two_pos(a, b);
+                for x in &c.comps {
+                    let body = Rect::from_min_size(self.view.screen(rect.min, origin(x)), size(&x.kind) * self.view.zoom);
+                    if area.intersects(body) && !self.sel.contains(&x.id) {
+                        self.sel.push(x.id);
+                    }
+                }
+            }
+        } else if bg.dragged() {
             self.view.pan += bg.drag_delta();
         }
         if bg.clicked() {
-            self.sel = None;
+            self.sel.clear();
             self.wire_from = None;
         }
         let painter = ui.painter_at(rect);
@@ -478,24 +535,38 @@ impl CircuitUi {
             let x = &c.comps[i];
             let body = Rect::from_min_size(to(origin(x)), size(&x.kind) * z);
             let resp = ui.interact(body, ui.scope_id().with(("comp", x.id)), Sense::click_and_drag());
-            let selected = self.sel == Some(x.id);
+            let selected = self.sel.contains(&x.id);
             draw_part(&painter, pal, x, body, z, selected, sim.map(|s| (s, i)));
+            // A selected part drags the whole selection with it.
+            let id = c.comps[i].id;
+            let group = selected && self.sel.len() > 1;
             if resp.dragged() {
                 let d = resp.drag_delta() / z;
-                let x = &mut c.comps[i];
-                x.pos[0] += d.x;
-                x.pos[1] += d.y;
-            }
-            if resp.drag_stopped() {
-                let x = &mut c.comps[i];
-                x.pos = [(x.pos[0] / 10.0).round() * 10.0, (x.pos[1] / 10.0).round() * 10.0];
-            }
-            if resp.clicked() {
-                self.sel = Some(c.comps[i].id);
-                if c.comps[i].kind == Kind::Switch {
-                    toggled = Some(i);
+                for x in c.comps.iter_mut().filter(|x| x.id == id || (group && self.sel.contains(&x.id))) {
+                    x.pos[0] += d.x;
+                    x.pos[1] += d.y;
                 }
             }
+            if resp.drag_stopped() {
+                for x in c.comps.iter_mut().filter(|x| x.id == id || (group && self.sel.contains(&x.id))) {
+                    x.pos = [(x.pos[0] / 10.0).round() * 10.0, (x.pos[1] / 10.0).round() * 10.0];
+                }
+            }
+            if resp.clicked() {
+                if !self.multi {
+                    self.sel = vec![id];
+                    if c.comps[i].kind == Kind::Switch {
+                        toggled = Some(i);
+                    }
+                } else if let Some(k) = self.sel.iter().position(|x| *x == id) {
+                    self.sel.remove(k);
+                } else {
+                    self.sel.push(id);
+                }
+            }
+        }
+        if let Some((a, b)) = self.band {
+            painter.rect(Rect::from_two_pos(a, b), 0.0, pal.accent.gamma_multiply(0.12), Stroke::new(1.2, pal.accent), egui::StrokeKind::Middle);
         }
         if let Some(i) = toggled {
             c.comps[i].on = !c.comps[i].on;

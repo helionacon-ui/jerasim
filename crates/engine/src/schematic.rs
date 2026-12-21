@@ -28,6 +28,8 @@ pub enum PartKind {
     Transformer,
     Vcvs,
     Vccs,
+    /// Names a node: every label with the same name is the same node, with no wire between.
+    Label,
     /// Marks a node to measure and plot its voltage.
     Probe,
     /// Measures and plots the voltage between two nodes.
@@ -48,7 +50,16 @@ impl PartKind {
     pub const ALL: [(&'static str, &'static [PartKind]); 6] = [
         (
             "Básicos",
-            &[PartKind::Ground, PartKind::Resistor, PartKind::Capacitor, PartKind::Inductor, PartKind::Pot, PartKind::Switch, PartKind::Transformer],
+            &[
+                PartKind::Ground,
+                PartKind::Label,
+                PartKind::Resistor,
+                PartKind::Capacitor,
+                PartKind::Inductor,
+                PartKind::Pot,
+                PartKind::Switch,
+                PartKind::Transformer,
+            ],
         ),
         ("Fuentes", &[PartKind::Vdc, PartKind::Vsine, PartKind::Vpulse, PartKind::Vtri, PartKind::Idc]),
         ("Fuentes controladas", &[PartKind::Vcvs, PartKind::Vccs]),
@@ -94,6 +105,7 @@ impl PartKind {
             PartKind::Transformer => "Transformador",
             PartKind::Vcvs => "Fuente de tensión controlada por tensión",
             PartKind::Vccs => "Fuente de corriente controlada por tensión",
+            PartKind::Label => "Etiqueta de nudo",
             PartKind::Probe => "Sonda de tensión",
             PartKind::ProbeDiff => "Sonda diferencial (entre dos puntos)",
             PartKind::Ammeter => "Amperímetro",
@@ -118,6 +130,7 @@ impl PartKind {
             PartKind::Npn | PartKind::Pnp => "Q",
             PartKind::Nmos | PartKind::Pmos => "M",
             PartKind::OpAmp => "U",
+            PartKind::Label => "N",
             PartKind::Probe | PartKind::ProbeDiff => "S",
             PartKind::Ammeter => "A",
         }
@@ -126,7 +139,7 @@ impl PartKind {
     /// Its parameters: name and value to start with.
     pub fn params(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            PartKind::Ground | PartKind::Probe | PartKind::ProbeDiff | PartKind::Ammeter => &[],
+            PartKind::Ground | PartKind::Label | PartKind::Probe | PartKind::ProbeDiff | PartKind::Ammeter => &[],
             PartKind::Resistor => &[("Resistencia (Ω)", "1k")],
             PartKind::Capacitor => &[("Capacidad (F)", "1u")],
             PartKind::Inductor => &[("Inductancia (H)", "10m")],
@@ -164,7 +177,7 @@ impl PartKind {
             PartKind::Vcvs | PartKind::Vccs => [80.0, 60.0],
             PartKind::Npn | PartKind::Pnp | PartKind::Nmos | PartKind::Pmos => [40.0, 60.0],
             PartKind::OpAmp => [80.0, 80.0],
-            PartKind::Probe => [40.0, 20.0],
+            PartKind::Probe | PartKind::Label => [40.0, 20.0],
             PartKind::ProbeDiff => [40.0, 60.0],
             PartKind::Ammeter => [40.0, 40.0],
         }
@@ -183,7 +196,7 @@ impl PartKind {
             PartKind::Npn | PartKind::Pnp => vec![p("C", 30.0, 0.0, 3), p("B", 0.0, 30.0, 1), p("E", 30.0, 60.0, 2)],
             PartKind::Nmos | PartKind::Pmos => vec![p("D", 30.0, 0.0, 3), p("G", 0.0, 30.0, 1), p("S", 30.0, 60.0, 2)],
             PartKind::OpAmp => vec![p("-", 0.0, 20.0, 1), p("+", 0.0, 60.0, 1), p("out", 80.0, 40.0, 0)],
-            PartKind::Probe => vec![p("", 0.0, 10.0, 1)],
+            PartKind::Probe | PartKind::Label => vec![p("", 0.0, 10.0, 1)],
             PartKind::ProbeDiff => vec![p("+", 0.0, 10.0, 1), p("-", 0.0, 50.0, 1)],
             PartKind::Ammeter => vec![p("+", 0.0, 20.0, 1), p("-", 40.0, 20.0, 0)],
         }
@@ -375,6 +388,38 @@ impl Schematic {
         self.parts.retain(|p| p.id != id);
         self.wires.retain(|w| w.a.0 != id && w.b.0 != id);
     }
+    /// These parts and the wires among them, to paste somewhere else.
+    pub fn copy(&self, ids: &[u32]) -> Schematic {
+        Schematic {
+            parts: self.parts.iter().filter(|p| ids.contains(&p.id)).cloned().collect(),
+            wires: self.wires.iter().filter(|w| ids.contains(&w.a.0) && ids.contains(&w.b.0)).copied().collect(),
+            ..Default::default()
+        }
+    }
+
+    /// Adds a copy of `clip`, moved by `offset`, with names of its own (labels of nodes keep
+    /// theirs: that is what joins them). Returns the new parts.
+    pub fn paste(&mut self, clip: &Schematic, offset: [f32; 2]) -> Vec<u32> {
+        let mut map: Vec<(u32, u32)> = Vec::new();
+        for old in &clip.parts {
+            let id = self.add(old.kind, [old.pos[0] + offset[0], old.pos[1] + offset[1]]);
+            if let Some(p) = self.part_mut(id) {
+                (p.rot, p.params, p.model) = (old.rot, old.params.clone(), old.model.clone());
+                if old.kind == PartKind::Label {
+                    p.label = old.label.clone();
+                }
+            }
+            map.push((old.id, id));
+        }
+        let new = |id: u32| map.iter().find(|m| m.0 == id).map(|m| m.1);
+        for w in &clip.wires {
+            if let (Some(a), Some(b)) = (new(w.a.0), new(w.b.0)) {
+                self.connect((a, w.a.1), (b, w.b.1));
+            }
+        }
+        map.into_iter().map(|m| m.1).collect()
+    }
+
     /// Drops wires to pins that are not there.
     pub fn prune(&mut self) {
         let parts = &self.parts;
@@ -397,6 +442,19 @@ impl Schematic {
             if let (Some(a), Some(b)) = (pins.iter().position(|p| *p == w.a), pins.iter().position(|p| *p == w.b)) {
                 let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
                 parent[ra] = rb;
+            }
+        }
+        // Labels with the same name are one node.
+        let labels: Vec<(usize, &str)> = self
+            .parts
+            .iter()
+            .filter(|p| p.kind == PartKind::Label)
+            .filter_map(|p| pins.iter().position(|q| *q == (p.id, 0)).map(|i| (i, p.label.trim())))
+            .collect();
+        for (k, (i, name)) in labels.iter().enumerate() {
+            if let Some((j, _)) = labels[..k].iter().find(|(_, other)| other == name && !name.is_empty()) {
+                let (ri, rj) = (find(&mut parent, *i), find(&mut parent, *j));
+                parent[ri] = rj;
             }
         }
         (0..pins.len()).map(|i| (pins[i], find(&mut parent, i))).collect()
@@ -438,6 +496,12 @@ impl Schematic {
                     probes.push((p.label.clone(), n(0), 0));
                     if n(0) != 0 {
                         node_names[n(0)] = p.label.clone();
+                    }
+                    continue;
+                }
+                PartKind::Label => {
+                    if n(0) != 0 && !p.label.trim().is_empty() {
+                        node_names[n(0)] = p.label.trim().to_string();
                     }
                     continue;
                 }
