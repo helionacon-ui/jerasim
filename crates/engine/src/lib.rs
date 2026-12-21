@@ -493,6 +493,7 @@ const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
     ("Divisor de tensión", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-02.html", "T2 Circuitos de corriente continua"),
     ("Multímetro: resistencia equivalente", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-02.html", "T2 Circuitos de corriente continua"),
     ("Divisor de corriente", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-02.html", "T2 Circuitos de corriente continua"),
+    ("Equivalente Thévenin", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-03.html", "T3 Teoremas fundamentales en continua"),
     ("Método de nudos", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-03.html", "T3 Teoremas fundamentales en continua"),
     ("RLC serie", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-05.html", "T5 R, L y C en alterna"),
     ("Potencia en alterna", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-06.html", "T6 Potencia en corriente alterna"),

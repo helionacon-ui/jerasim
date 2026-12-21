@@ -30,11 +30,11 @@ pub const MODELS: &[Model] = &[
     Model { name: "IRF540", kind: "nmos", about: "MOSFET N de potencia", params: &[("kp", 20.0), ("vto", 3.5), ("lambda", 0.0), ("cgs", 1.7e-9), ("cgd", 1.2e-10)] },
     Model { name: "BS250", kind: "pmos", about: "MOSFET P de señal", params: &[("kp", 0.1), ("vto", 2.5), ("lambda", 0.0), ("cgs", 6e-11), ("cgd", 1e-11)] },
     Model { name: "IRF9540", kind: "pmos", about: "MOSFET P de potencia", params: &[("kp", 10.0), ("vto", 3.5), ("lambda", 0.0), ("cgs", 1.3e-9), ("cgd", 1.5e-10)] },
-    Model { name: "IDEAL", kind: "opamp", about: "operacional ideal", params: &[("gain", 1e6), ("vsat", 13.0), ("gbw", 0.0)] },
-    Model { name: "LM741", kind: "opamp", about: "1 MHz", params: &[("gain", 2e5), ("vsat", 13.0), ("gbw", 1e6)] },
-    Model { name: "TL081", kind: "opamp", about: "entrada JFET, 3 MHz", params: &[("gain", 2e5), ("vsat", 13.5), ("gbw", 3e6)] },
-    Model { name: "LM358", kind: "opamp", about: "alimentación simple, 1 MHz", params: &[("gain", 1e5), ("vsat", 13.5), ("gbw", 1e6)] },
-    Model { name: "NE5532", kind: "opamp", about: "audio, 10 MHz", params: &[("gain", 1e5), ("vsat", 13.0), ("gbw", 1e7)] },
+    Model { name: "IDEAL", kind: "opamp", about: "operacional ideal", params: &[("gain", 1e6), ("vsat", 13.0), ("gbw", 0.0), ("vos", 0.0), ("ib", 0.0), ("sr", 0.0)] },
+    Model { name: "LM741", kind: "opamp", about: "1 MHz", params: &[("gain", 2e5), ("vsat", 13.0), ("gbw", 1e6), ("vos", 1e-3), ("ib", 8e-8), ("sr", 5e5)] },
+    Model { name: "TL081", kind: "opamp", about: "entrada JFET, 3 MHz", params: &[("gain", 2e5), ("vsat", 13.5), ("gbw", 3e6), ("vos", 3e-3), ("ib", 3e-11), ("sr", 1.3e7)] },
+    Model { name: "LM358", kind: "opamp", about: "alimentación simple, 1 MHz", params: &[("gain", 1e5), ("vsat", 13.5), ("gbw", 1e6), ("vos", 2e-3), ("ib", 4.5e-8), ("sr", 3e5)] },
+    Model { name: "NE5532", kind: "opamp", about: "audio, 10 MHz", params: &[("gain", 1e5), ("vsat", 13.0), ("gbw", 1e7), ("vos", 5e-4), ("ib", 2e-7), ("sr", 9e6)] },
 ];
 
 /// Finds a model by name, whatever its case.

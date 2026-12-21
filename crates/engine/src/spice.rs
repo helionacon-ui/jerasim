@@ -275,6 +275,7 @@ impl Reader<'_> {
                         let (p, nn, o) = (nd(1, self), nd(2, self), nd(pins.len(), self));
                         self.out.net.nodes = self.out.nodes.len();
                         crate::schematic::add_opamp(&mut self.out.net, &name, p, nn, o, m.get("gain", 1e5), m.get("vsat", 13.0), m.get("gbw", 0.0));
+                        crate::schematic::real_opamp(&mut self.out.net, &name, p, nn, m.get("vos", 0.0), m.get("ib", 0.0), m.get("sr", 0.0));
                         while self.out.nodes.len() < self.out.net.nodes {
                             let k = self.out.nodes.len();
                             self.out.nodes.push(format!("{name}.{k}").to_lowercase());

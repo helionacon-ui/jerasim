@@ -1451,3 +1451,61 @@ fn the_boxes_for_the_guides_are_up_to_date() {
     }
     assert_eq!(jerasim_engine::example_link("Filtro RC: paso bajo"), "https://helionacon-ui.github.io/jerasim/?ejemplo=Filtro%20RC%3A%20paso%20bajo");
 }
+
+#[test]
+fn thevenin_real_amplifiers_power_and_distortion() {
+    use jerasim_engine::schematic::{PartKind as K, Schematic};
+    let set = |s: &mut Schematic, id: u32, values: &[&str]| {
+        let p = s.part_mut(id).unwrap();
+        for (k, v) in values.iter().enumerate() {
+            p.params[k] = v.to_string();
+        }
+    };
+    // 10 V with 1k over 3k, seen from the middle: 7.5 V behind 750 Ω, or 10 mA beside them.
+    let mut s = Schematic::default();
+    let (v, r1, r2, g) = (s.add(K::Vdc, [0.0, 0.0]), s.add(K::Resistor, [0.0, 0.0]), s.add(K::Resistor, [0.0, 0.0]), s.add(K::Ground, [0.0, 0.0]));
+    set(&mut s, v, &["10"]);
+    set(&mut s, r2, &["3k"]);
+    for (a, b) in [((v, 0), (r1, 0)), ((r1, 1), (r2, 0)), ((r2, 1), (g, 0)), ((v, 1), (g, 0))] {
+        s.connect(a, b);
+    }
+    let steps = s.thevenin((r2, 0), (g, 0)).unwrap();
+    assert!(steps[0].ends_with("Vth = 7.5 V") && steps[1].ends_with("Rth = 750 Ω") && steps[2].contains("In = Vth / Rth = 10 mA"), "{steps:#?}");
+    // The source gives 25 mW and the resistors take it: 6.25 mW and 18.75 mW.
+    let Output::Op { lines, .. } = s.run().unwrap() else { panic!() };
+    let value = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1.clone();
+    assert_eq!((value("P(V1)"), value("P(R1)"), value("P(R2)")), ("25 mW".to_string(), "6.25 mW".to_string(), "18.75 mW".to_string()));
+
+    // A real amplifier as a follower: its offset shows at the output, and a step comes out
+    // as a ramp of its slew rate (0.5 V/µs: 2.5 V after 5 µs).
+    let mut s = Schematic::default();
+    let (v, u, g, pr) = (s.add(K::Vpulse, [0.0, 0.0]), s.add(K::OpAmp, [0.0, 0.0]), s.add(K::Ground, [0.0, 0.0]), s.add(K::Probe, [0.0, 0.0]));
+    s.part_mut(pr).unwrap().label = "sal".into();
+    set(&mut s, v, &["0", "5", "1", "0.5", "1n"]);
+    for (a, b) in [((v, 0), (u, 1)), ((v, 1), (g, 0)), ((u, 2), (u, 0)), ((u, 2), (pr, 0))] {
+        s.connect(a, b);
+    }
+    set(&mut s, u, &["100k", "13", "1Meg", "0", "0", "500k"]);
+    s.analysis.kind = AnKind::Tran;
+    s.analysis.stop = "20u".into();
+    let out = s.run().unwrap();
+    let (x, y) = trace(&out, "V(sal)");
+    let at = |t: f64| y[x.iter().position(|v| *v >= t).unwrap()];
+    assert!((at(5e-6) - 2.5).abs() < 0.3 && (at(19e-6) - 5.0).abs() < 0.1, "{} {}", at(5e-6), at(19e-6));
+    // With an offset of 2 mV and the input at 0 V, 2 mV come out.
+    let mut s2 = s.clone();
+    s2.part_mut(v).unwrap().kind = K::Vdc;
+    set(&mut s2, v, &["0"]);
+    set(&mut s2, u, &["100k", "13", "0", "2m", "0", "0"]);
+    s2.analysis.kind = AnKind::Op;
+    let Output::Op { lines, .. } = s2.run().unwrap() else { panic!() };
+    let out_v = parse_value(&lines.iter().find(|l| l.0 == "V(sal)").unwrap().1.replace(' ', "")).unwrap();
+    assert!((out_v - 2e-3).abs() < 1e-5, "{out_v}");
+
+    // A sine has no distortion; a square wave has 46 % counting up to harmonic 20.
+    let t: Vec<f64> = (0..=4000).map(|k| k as f64 * 1e-5).collect();
+    let sine: Vec<f64> = t.iter().map(|t| (2.0 * std::f64::consts::PI * 1000.0 * t).sin()).collect();
+    let square: Vec<f64> = sine.iter().map(|v| v.signum()).collect();
+    assert!(jerasim_engine::analog::thd(&t, &sine).unwrap() < 0.01);
+    assert!((jerasim_engine::analog::thd(&t, &square).unwrap() - 0.457).abs() < 0.03);
+}

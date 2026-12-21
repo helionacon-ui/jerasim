@@ -38,6 +38,8 @@ pub struct AnalogUi {
     /// circuit (hashed) it was last done for.
     live: bool,
     live_key: u64,
+    /// The Thévenin equivalent last asked for, to show in its window.
+    thevenin: Option<Result<Vec<String>, String>>,
     /// A file to hand to the user (its name and content): the app saves it where it can.
     pub export: Option<(String, Vec<u8>)>,
     pub fit: bool,
@@ -60,6 +62,7 @@ impl Default for AnalogUi {
             scope: None,
             live: false,
             live_key: 0,
+            thevenin: None,
             export: None,
             fit: true,
         }
@@ -136,6 +139,17 @@ impl AnalogUi {
             }
             "op" => {
                 project.analog.analysis.kind = AnKind::Op;
+                self.output = Some(project.analog.run());
+            }
+            "thevenin" => {
+                self.output = Some(project.analog.run());
+                if let Some(p) = project.analog.parts.iter().find(|p| p.kind == PartKind::ProbeDiff) {
+                    self.thevenin = Some(project.analog.thevenin((p.id, 0), (p.id, 1)));
+                }
+            }
+            "fasores" => {
+                project.analog.analysis.kind = AnKind::Ac;
+                self.plot_view.phasors = true;
                 self.output = Some(project.analog.run());
             }
             "osciloscopio" => {
@@ -369,6 +383,7 @@ impl AnalogUi {
                 let mut unwire = false;
                 let mut duplicate = false;
                 let mut copy = false;
+                let mut thevenin = false;
                 if let Some(p) = s.part_mut(id) {
                     ui.label(RichText::new(p.kind.title()).strong());
                     if p.kind != PartKind::Ground {
@@ -406,7 +421,7 @@ impl AnalogUi {
                                     let keys: &[&str] = match kind {
                                         "d" => &["is", "n", "bv", "cjo"],
                                         "npn" | "pnp" => &["bf", "is", "br", "cje", "cjc"],
-                                        "opamp" => &["gain", "vsat", "gbw"],
+                                        "opamp" => &["gain", "vsat", "gbw", "vos", "ib", "sr"],
                                         _ => &["kp", "vto", "lambda", "cgs", "cgd"],
                                     };
                                     for (i, key) in keys.iter().enumerate() {
@@ -422,6 +437,12 @@ impl AnalogUi {
                             }
                             ui.label(RichText::new("Valores aproximados de hoja de datos.").color(pal.dim).small());
                         });
+                    }
+                    if p.kind == PartKind::ProbeDiff {
+                        thevenin = ui
+                            .button("Thévenin")
+                            .on_hover_text("El equivalente Thévenin y Norton del circuito visto desde los dos puntos de esta sonda")
+                            .clicked();
                     }
                     if p.kind == PartKind::Pot {
                         // The knob of the potentiometer.
@@ -442,6 +463,9 @@ impl AnalogUi {
                     }
                     unwire = ui.button("Quitar cables").clicked();
                     delete = ui.button("Borrar").clicked();
+                }
+                if thevenin {
+                    self.thevenin = Some(s.thevenin((id, 0), (id, 1)));
                 }
                 if unwire {
                     s.wires.retain(|w| w.a.0 != id && w.b.0 != id);
@@ -486,6 +510,23 @@ impl AnalogUi {
             }
         }
         self.scope_window(ui.ctx(), s, pal);
+        if let Some(result) = &self.thevenin {
+            let mut open = true;
+            egui::Window::new("Equivalente Thévenin y Norton").open(&mut open).collapsible(false).default_width(420.0).show(ui.ctx(), |ui| match result {
+                Ok(lines) => {
+                    for line in lines {
+                        ui.add(egui::Label::new(RichText::new(line).monospace()).wrap_mode(egui::TextWrapMode::Wrap));
+                    }
+                    ui.label(RichText::new("Entre el + y el − de la sonda diferencial, en continua. La sonda no carga el circuito: si quieres el equivalente visto por una carga, quítala antes.").color(pal.dim).small());
+                }
+                Err(e) => {
+                    ui.colored_label(pal.error, format!("No se puede calcular: {e}."));
+                }
+            });
+            if !open {
+                self.thevenin = None;
+            }
+        }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.canvas)).show(ui, |ui| self.sheet(ui, s, env));
     }
 
@@ -903,6 +944,8 @@ pub struct PlotView {
     spectrum: bool,
     /// Show the equations of the operating point.
     steps: bool,
+    /// In a frequency analysis: draw the signals as phasors at the frequency being read.
+    phasors: bool,
 }
 
 /// The operating point as a list; any other analysis as plots, one for each unit.
@@ -932,9 +975,11 @@ fn results(
                 }
                 ui.horizontal_wrapped(|ui| {
                     for (name, value) in lines {
-                        egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::symmetric(8, 4)).corner_radius(pal.rounding).show(ui, |ui| {
-                            ui.add(egui::Label::new(RichText::new(format!("{name} = {value}")).monospace()).wrap_mode(egui::TextWrapMode::Extend));
-                        });
+                        // Plain labels, so that a long list goes on to the next line.
+                        ui.add(
+                            egui::Label::new(RichText::new(format!(" {name} = {value} ")).monospace().background_color(pal.chrome))
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        );
                     }
                 });
             });
@@ -960,6 +1005,10 @@ fn results(
                         }
                     }
                     *export = Some(("datos.csv".into(), text.into_bytes()));
+                }
+                if !phase.is_empty() {
+                    ui.toggle_value(&mut pv.phasors, "Fasores")
+                        .on_hover_text("Cada señal como una flecha: su módulo y su ángulo a la frecuencia que estás leyendo");
                 }
                 if pv.cursors.iter().any(Option::is_some) && ui.button("Quitar cursores").clicked() {
                     pv.cursors = [None, None];
@@ -1019,6 +1068,11 @@ fn results(
                 if pv.measures && spectra.is_none() {
                     measures(ui, x, traces, in_time, pv.cursors);
                 }
+                if pv.phasors && !phase.is_empty() && spectra.is_none() {
+                    // At the frequency under the finger; at the first one until a plot is touched.
+                    let k = pv.track.map_or(0, |f| x.partition_point(|v| *v < f).min(x.len() - 1));
+                    phasors(ui, pal, x[k], traces, phase, k);
+                }
                 let each = ((ui.available_height() - 4.0) / groups.len().max(1) as f32).max(110.0);
                 let cursors = if spectra.is_none() { pv.cursors } else { [None, None] };
                 for (unit, list) in &groups {
@@ -1034,13 +1088,58 @@ fn results(
     }
 }
 
+/// The signals of a frequency analysis at one frequency, as arrows from the centre: as long as
+/// their amplitude (the source is 1) and turned by their phase.
+fn phasors(ui: &mut egui::Ui, pal: &Palette, f: f64, traces: &[Trace], phase: &[Trace], k: usize) {
+    let list: Vec<(&str, f64, f64)> = traces
+        .iter()
+        .filter_map(|t| {
+            let angle = phase.iter().find(|p| p.name == t.name)?.y.get(k)?;
+            Some((t.name.as_str(), 10f64.powf(t.y.get(k)? / 20.0), *angle))
+        })
+        .collect();
+    let longest = list.iter().fold(1e-12f64, |m, p| m.max(p.1));
+    ui.horizontal(|ui| {
+        let (resp, painter) = ui.allocate_painter(Vec2::splat(190.0), Sense::hover());
+        let (centre, radius) = (resp.rect.center(), 84.0);
+        painter.rect_filled(resp.rect, 0.0, Color32::WHITE);
+        painter.circle_stroke(centre, radius, Stroke::new(1.0, Color32::from_gray(200)));
+        painter.line_segment([centre - Vec2::new(radius, 0.0), centre + Vec2::new(radius, 0.0)], Stroke::new(1.0, Color32::from_gray(200)));
+        painter.line_segment([centre - Vec2::new(0.0, radius), centre + Vec2::new(0.0, radius)], Stroke::new(1.0, Color32::from_gray(200)));
+        for (i, (_, module, angle)) in list.iter().enumerate() {
+            let a = angle.to_radians() as f32;
+            let tip = centre + Vec2::new(a.cos(), -a.sin()) * (radius * (module / longest) as f32);
+            let color = SERIES[i % SERIES.len()];
+            painter.line_segment([centre, tip], Stroke::new(2.2, color));
+            painter.circle_filled(tip, 3.5, color);
+        }
+        ui.vertical(|ui| {
+            ui.label(RichText::new(format!("Fasores a {} (la fuente vale 1 con ángulo 0°)", format_value(f, "Hz"))).strong().small());
+            for (i, (name, module, angle)) in list.iter().enumerate() {
+                let (re, im) = (module * angle.to_radians().cos(), module * angle.to_radians().sin());
+                ui.label(
+                    RichText::new(format!(
+                        "{name}: módulo {module:.4}, ángulo {angle:.1}°   =   {re:.4} {} j{:.4}",
+                        if im < 0.0 { "−" } else { "+" },
+                        im.abs()
+                    ))
+                    .color(SERIES[i % SERIES.len()])
+                    .monospace()
+                    .small(),
+                );
+            }
+            ui.label(RichText::new("Arrastra el dedo por la gráfica para cambiar de frecuencia.").color(pal.dim).small());
+        });
+    });
+}
+
 /// The table of what each signal measures: over the whole plot and at the cursors.
 fn measures(ui: &mut egui::Ui, x: &[f64], traces: &[Trace], in_time: bool, cursors: [Option<f64>; 2]) {
     let at = |t: &Trace, c: Option<f64>| c.map(|c| t.y[x.partition_point(|v| *v < c).min(x.len() - 1)]);
     egui::Grid::new("an_measures").striped(true).spacing([14.0, 3.0]).show(ui, |ui| {
         let mut heads = vec!["Señal", "Mínimo", "Máximo", "Pico a pico"];
         if in_time {
-            heads.extend(["Media", "Eficaz", "Frecuencia"]);
+            heads.extend(["Media", "Eficaz", "Frecuencia", "Distorsión"]);
         }
         if cursors[0].is_some() {
             heads.push("En A");
@@ -1063,6 +1162,8 @@ fn measures(ui: &mut egui::Ui, x: &[f64], traces: &[Trace], in_time: bool, curso
                 ui.label(RichText::new(show(m.mean)).monospace().small());
                 ui.label(RichText::new(show(m.rms)).monospace().small());
                 ui.label(RichText::new(m.freq.map_or("—".to_string(), |f| format_value(f, "Hz"))).monospace().small());
+                let thd = jerasim_engine::analog::thd(x, &t.y).map_or("—".to_string(), |d| format!("{:.2} %", d * 100.0));
+                ui.label(RichText::new(thd).monospace().small());
             }
             let (a, b) = (at(t, cursors[0]), at(t, cursors[1]));
             if let Some(a) = a {

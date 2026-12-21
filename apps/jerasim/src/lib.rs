@@ -856,7 +856,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Estudiar y entregar",
-        "En Punto de trabajo, «Pasos del cálculo» escribe las ecuaciones de nudos y su solución (circuitos de resistencias y fuentes de continua). «Opciones» tiene la temperatura y el análisis paramétrico: una pieza y varios valores, una curva por valor. La pieza «Texto» es una nota en la hoja. «Exportar imagen» guarda la pantalla como PNG y «Exportar datos» las curvas como CSV.",
+        "En Punto de trabajo, «Pasos del cálculo» escribe las ecuaciones de nudos y su solución (circuitos de resistencias y fuentes de continua). «Opciones» tiene la temperatura y el análisis paramétrico: una pieza y varios valores, una curva por valor. La pieza «Texto» es una nota en la hoja. «Exportar imagen» guarda la pantalla como PNG y «Exportar datos» las curvas como CSV. Con una sonda diferencial seleccionada, «Thévenin» da el equivalente visto desde sus dos puntos. En Frecuencia, «Fasores» dibuja cada señal como una flecha.",
     ),
     (
         "Ejemplos",

@@ -24,7 +24,7 @@ abren los mismos archivos.
 - **Instrumentos** como aparatos: generador de funciones, multímetro (V, A y ohmios, continua y
   alterna), osciloscopio de dos canales con disparo, modo XY y modo en vivo, analizador de Bode y vatímetro
   con factor de potencia.
-- **Motor**: temperatura, capacidades internas de diodos y transistores, fuentes controladas por
+- **Motor**: operacional real (offset, polarización, slew rate), temperatura, capacidades internas de diodos y transistores, fuentes controladas por
   corriente y análisis paramétrico (varias curvas, una por valor).
 - **Listas de conexiones** al estilo SPICE (`.model`, `.subckt`, `.param`, `.step`, `.temp`, `K`,
   `E`, `F`, `G`, `H`, `X`), y apertura
@@ -32,12 +32,13 @@ abren los mismos archivos.
 - **Digital dentro del analógico**: puertas, inversor con histéresis, biestable D, contador de
   4 bits, conversores A/D y D/A y temporizador 555 en la misma hoja que resistencias y
   condensadores; y tus propios bloques digitales como una pieza más.
-- **Ejemplos por asignatura** (54): siguen los temas de los Apuntes de Análisis de circuitos,
+- **Ejemplos por asignatura** (55): siguen los temas de los Apuntes de Análisis de circuitos,
   Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación
   electrónica, Electrónica digital y Regulación automática, con enlace a la guía de cada tema.
   Y al revés: `…/jerasim/?ejemplo=NOMBRE` abre un ejemplo en la versión web, y `docs/guias` tiene
   el recuadro «Pruébalo en JeraSim» de cada tema, listo para pegar en los Apuntes.
-- **Para estudiar**: pasos del cálculo del método de nudos, notas de texto en la hoja, y exportar
+- **Para estudiar**: equivalente Thévenin y Norton, diagrama de fasores, potencia de cada pieza,
+  distorsión armónica, pasos del cálculo del método de nudos, notas de texto en la hoja, y exportar
   la pantalla como imagen (PNG) y las curvas como datos (CSV).
 - **Edición**: deshacer/rehacer, selección múltiple (tocando o con recuadro), mover en grupo,
   copiar, pegar y duplicar, y etiquetas de nudo.

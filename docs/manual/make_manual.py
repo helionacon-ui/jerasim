@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 1.4 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 1.5 · digital y analógica")
 
 
 def page(c, doc):
@@ -291,6 +291,17 @@ H2("Pasos del cálculo")
 pic("an_pasos", "El método de nudos escrito: una ecuación por nudo, la de la fuente y la solución.", 0.9)
 P("En el resultado de <b>Punto de trabajo</b>, el botón <b>Pasos del cálculo</b> escribe el sistema de ecuaciones que resuelve la app, para compararlo con el tuyo: una línea por nudo (suma de conductancias propias por su tensión, menos las compartidas por las de los nudos vecinos, igual a la corriente que entra), una línea por cada fuente de tensión y la solución. Las conductancias van en mS y las corrientes en mA.")
 P("Solo se escriben para circuitos de resistencias y fuentes de continua (también las controladas), de hasta 8 incógnitas. Pon nombre a los nudos con sondas o etiquetas para que las ecuaciones se lean bien.", note)
+H2("Thévenin y Norton")
+pic("an_thevenin", "Un puente visto desde sus dos puntos medios: 4,167 V detrás de 1,417 kΩ, o 2,941 mA con esa resistencia en paralelo.", 0.9)
+steps(["Pon una <b>sonda diferencial</b> entre los dos puntos desde los que quieres ver el circuito.",
+       "Selecciónala y pulsa <b>Thévenin</b>.",
+       "La ventana da los tres pasos: la tensión en vacío (Vth), la resistencia (Rth, que la app halla inyectando 1 mA y viendo cuánto cambia la tensión) y la corriente de Norton (In = Vth / Rth)."])
+P("Es en continua. La sonda no carga el circuito: si quieres el equivalente que ve una carga, quita la carga antes. En un circuito con diodos o transistores el resultado vale solo alrededor de su punto de trabajo, y la ventana lo avisa.", note)
+H2("Potencias")
+P("El resultado de <b>Punto de trabajo</b> incluye la potencia de cada resistencia y diodo (lo que disipa) y de cada fuente de tensión (lo que entrega): P(R1), P(V1)… La suma de lo que entregan las fuentes es la suma de lo que se disipa.")
+H2("Fasores")
+pic("an_fasores", "Un RLC serie a 100 Hz: la salida es casi cero y adelanta 90° a la fuente.", 0.9)
+P("En el análisis de <b>Frecuencia</b>, el botón <b>Fasores</b> dibuja cada señal como una flecha, con su módulo y su ángulo respecto a la fuente (que vale 1 con ángulo 0°), y la escribe también en forma binómica. Arrastra el dedo por el Bode para cambiar de frecuencia: las flechas giran y cambian de largo.")
 H2("Texto en la hoja")
 P("La pieza <b>Texto</b> (familia Básicos) es una nota: selecciónala y escribe en su casilla. No tiene terminales ni cambia el circuito. Sirve para poner el enunciado, un título o el resultado esperado junto al esquema.")
 P("También la hay en la pestaña Circuito, en «Entradas y salidas».")
@@ -299,6 +310,8 @@ pic("an_parametrico", "El mismo filtro RC con tres condensadores (100 n, 220 n y
 P("El botón <b>Opciones</b> de la barra (lleva un punto cuando hay algo puesto) tiene dos cosas:")
 steps(["<b>Temperatura (°C)</b>. Los modelos están dados a 27 °C. Al cambiarla cambian la tensión térmica y la corriente de saturación de diodos y bipolares (un diodo cae unos 2 mV menos por grado) y la movilidad y el umbral de los MOSFET.",
        "<b>Paramétrico</b>. Escribe el nombre de una pieza (R1, C1, V1…) y los valores a probar separados por espacios. Al simular se repite el análisis con cada valor del primer parámetro de esa pieza y todas las curvas salen juntas, con el valor entre corchetes. Hasta 12 valores. Bórralo para volver al análisis normal."])
+P("<b>Operacional real.</b> El amplificador operacional tiene tres parámetros más: tensión de <b>offset</b> (aparece a la salida multiplicada por la ganancia del montaje), <b>corriente de polarización</b> (la que entra por cada entrada: con resistencias grandes desplaza la salida) y <b>slew rate</b> (lo más rápido que puede cambiar la salida, en V/s: 0,5 V/µs son 500k). Valen 0 en el ideal; los modelos LM741, TL081, LM358 y NE5532 los traen con valores típicos.", note)
+P("En la tabla de <b>Medidas</b> de un transitorio hay una columna <b>Distorsión</b>: la distorsión armónica total de cada señal periódica (armónicos 2 a 20 sobre el fundamental).", note)
 P("<b>Capacidades internas.</b> Diodos, bipolares y MOSFET tienen ahora sus capacidades (de unión, Cbe y Cbc, Cgs y Cgd). Valen 0 si no las pones; al elegir un modelo de la biblioteca se rellenan con valores aproximados. Son las que hacen caer la ganancia de un amplificador a alta frecuencia. Se tratan como condensadores de valor fijo.", note)
 H2("Digital dentro del analógico")
 pic("an_555", "Un 555 como oscilador: la salida (azul) y el condensador (naranja), que sube y baja entre 1/3 y 2/3 de la alimentación.", 0.9)

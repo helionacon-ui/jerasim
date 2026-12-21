@@ -132,6 +132,16 @@ pub enum Elem {
         l2: f64,
         k: f64,
     },
+    /// A current source driven by a voltage that cannot give more than `imax`: the first stage
+    /// of an amplifier, whose limit is what makes the slew rate. From `p` through it to `n`.
+    Gt {
+        p: usize,
+        n: usize,
+        cp: usize,
+        cn: usize,
+        gm: f64,
+        imax: f64,
+    },
     /// A current source worth `gain` times the current of the voltage source `ctrl` (an element).
     F {
         p: usize,
@@ -698,6 +708,11 @@ impl Netlist {
                     s.add(br, ix(n), g);
                     s.rhs(br, vsat * th - g * vd);
                 }
+                Elem::Gt { p, n, cp, cn, gm, imax } => {
+                    let vd = at(cp) - at(cn);
+                    let th = (gm * vd / imax).tanh();
+                    s.controlled(ix(p), ix(n), imax * th, &[(ix(cp), ix(cn), gm * (1.0 - th * th) + 1e-12)], x);
+                }
                 Elem::F { p, n, ctrl, gain } => {
                     let c = branches.get(ctrl).copied().flatten();
                     s.add(ix(p), c, gain);
@@ -734,7 +749,7 @@ impl Netlist {
     }
 
     fn linear(&self) -> bool {
-        !self.elems.iter().any(|(_, e)| matches!(e, Elem::D { .. } | Elem::Bjt { .. } | Elem::Mos { .. } | Elem::OpAmp { .. }))
+        !self.elems.iter().any(|(_, e)| matches!(e, Elem::D { .. } | Elem::Bjt { .. } | Elem::Mos { .. } | Elem::OpAmp { .. } | Elem::Gt { .. }))
     }
 
     /// The junction voltages for a solution, to keep Newton's steps on them short.
@@ -1105,6 +1120,36 @@ pub fn format_value(v: f64, unit: &str) -> String {
     let s = format!("{x:.digits$}");
     let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
     format!("{s} {prefix}{unit}")
+}
+
+/// Total harmonic distortion of a signal that repeats: the RMS of harmonics 2 to 20 over the
+/// fundamental, measured over whole periods of the second half of the signal. None when it
+/// does not repeat at least twice there.
+pub fn thd(t: &[f64], y: &[f64]) -> Option<f64> {
+    if t.len() < 16 || t.len() != y.len() {
+        return None;
+    }
+    let from = t.partition_point(|v| *v < (t[0] + t[t.len() - 1]) / 2.0);
+    let (t, y) = (&t[from..], &y[from..]);
+    let m = measure(t, y)?;
+    let f = m.freq?;
+    let periods = ((t[t.len() - 1] - t[0]) * f + 1e-6).floor();
+    if periods < 1.0 {
+        return None;
+    }
+    let end = t[0] + periods / f;
+    let harmonic = |k: f64| {
+        let (mut re, mut im) = (0.0, 0.0);
+        for (tw, yw) in t.windows(2).zip(y.windows(2)).take_while(|(tw, _)| tw[1] <= end + 1e-12) {
+            let (dt, mid, v) = (tw[1] - tw[0], (tw[0] + tw[1]) / 2.0, (yw[0] + yw[1]) / 2.0 - m.mean);
+            let w = 2.0 * std::f64::consts::PI * k * f * mid;
+            re += v * w.cos() * dt;
+            im += v * w.sin() * dt;
+        }
+        re.hypot(im)
+    };
+    let first = harmonic(1.0);
+    (first > 1e-12).then(|| (2..=20).map(|k| harmonic(k as f64).powi(2)).sum::<f64>().sqrt() / first)
 }
 
 /// The harmonic content of a signal sampled evenly over `span` seconds: frequencies (multiples

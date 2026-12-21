@@ -288,7 +288,14 @@ impl PartKind {
             PartKind::Vcvs => &[("Ganancia (V/V)", "10")],
             PartKind::Vccs => &[("Transconductancia (A/V)", "1m")],
             PartKind::Nmos | PartKind::Pmos => &[("Kp (A/V²)", "2m"), ("Vt (V)", "1"), ("Lambda (1/V)", "0"), ("Cgs (F)", "0"), ("Cgd (F)", "0")],
-            PartKind::OpAmp => &[("Ganancia", "100k"), ("Saturación (V)", "13"), ("GBW (Hz, 0 = ideal)", "0")],
+            PartKind::OpAmp => &[
+                ("Ganancia", "100k"),
+                ("Saturación (V)", "13"),
+                ("GBW (Hz, 0 = ideal)", "0"),
+                ("Offset (V)", "0"),
+                ("Corriente de polarización (A)", "0"),
+                ("Slew rate (V/s, 0 = sin límite)", "0"),
+            ],
         }
     }
 
@@ -821,6 +828,7 @@ impl Schematic {
                 }
                 PartKind::OpAmp => {
                     add_opamp(&mut net, &p.label, n(1), n(0), n(2), positive(0)?, positive(1)?, v(2)?);
+                    real_opamp(&mut net, &p.label, n(1), n(0), v(3)?, v(4)?, v(5)?);
                     node_names.resize(net.nodes, String::new());
                     continue;
                 }
@@ -1040,6 +1048,20 @@ impl Schematic {
                         lines.push((format!("I({name})"), format_value(if meter { -i } else { i }, "A")));
                     }
                 }
+                // What each resistor and diode turns into heat, and what each source gives.
+                for (k, (name, e)) in b.net.elems.iter().enumerate() {
+                    let (nodes, sign) = match *e {
+                        Elem::R { a, b, .. } => ((a, b), 1.0),
+                        Elem::D { a, k, .. } => ((a, k), 1.0),
+                        Elem::V { p, n, .. } => ((p, n), 1.0),
+                        _ => continue,
+                    };
+                    let skip = name.contains('.') || b.meters.iter().any(|m| m.1 == k) || b.watts.iter().any(|w| w.3 == k);
+                    if let Some(i) = b.net.current(&x, k).filter(|_| !skip) {
+                        let power = (b.net.volt(&x, nodes.0) - b.net.volt(&x, nodes.1)) * i * sign;
+                        lines.push((format!("P({name})"), format_value(power, "W")));
+                    }
+                }
                 for (name, p, n, e) in &b.watts {
                     let power = (b.net.volt(&x, *p) - b.net.volt(&x, *n)) * -b.net.current(&x, *e).unwrap_or(0.0);
                     lines.push((format!("P({name})"), format_value(power, "W")));
@@ -1169,6 +1191,37 @@ fn settled<'a>(x: &'a [f64], y: &'a [f64]) -> (&'a [f64], &'a [f64]) {
 }
 
 impl Schematic {
+    /// The Thévenin and Norton equivalents seen between two nodes of the circuit as it is (in
+    /// DC): the open-circuit voltage, the resistance found by pushing 1 mA in, and their ratio.
+    /// `between` are two pins: (part, pin).
+    pub fn thevenin(&self, plus: (u32, u8), minus: (u32, u8)) -> Result<Vec<String>, String> {
+        let b = self.build()?;
+        let node = |pin: (u32, u8)| b.pin_node.iter().find(|n| n.0 == pin).map(|n| n.1).ok_or("ese terminal no está en el circuito");
+        let (a, c) = (node(plus)?, node(minus)?);
+        if a == c {
+            return Err("los dos terminales están en el mismo nudo".into());
+        }
+        let open = b.net.op()?;
+        let vth = b.net.volt(&open, a) - b.net.volt(&open, c);
+        let mut pushed = b.net.clone();
+        pushed.elems.push(("prueba".into(), Elem::I { p: c, n: a, wave: Wave::Dc(OHM_TEST) }));
+        let x = pushed.op()?;
+        let rth = (pushed.volt(&x, a) - pushed.volt(&x, c) - vth) / OHM_TEST;
+        let mut out = vec![
+            format!("1. Tensión en vacío entre los dos puntos: Vth = {}", format_value(vth, "V")),
+            format!("2. Se inyecta 1 mA y la tensión cambia {}: Rth = {}", format_value(rth * OHM_TEST, "V"), format_value(rth, "Ω")),
+        ];
+        if rth.abs() > 1e-9 {
+            out.push(format!("3. Norton: In = Vth / Rth = {}, con la misma resistencia en paralelo", format_value(vth / rth, "A")));
+        }
+        if !b.net.elems.iter().all(|(_, e)| {
+            matches!(e, Elem::R { .. } | Elem::V { .. } | Elem::I { .. } | Elem::E { .. } | Elem::G { .. } | Elem::F { .. } | Elem::H { .. })
+        }) {
+            out.push("Aviso: el circuito no es solo de resistencias y fuentes; el equivalente vale alrededor de este punto de trabajo.".into());
+        }
+        Ok(out)
+    }
+
     /// The equations of the operating point written out, for a circuit of resistors and DC
     /// sources: each line of the system and then the solution. None for any other circuit.
     pub fn steps(&self) -> Option<Vec<String>> {
@@ -1297,6 +1350,65 @@ pub fn add_opamp(net: &mut Netlist, name: &str, p: usize, n: usize, out: usize, 
     net.elems.push((format!("{name}.r"), Elem::R { a, b, r: 1e3 }));
     net.elems.push((format!("{name}.c"), Elem::C { a: b, b: 0, c: gain / (2.0 * std::f64::consts::PI * gbw * 1e3) }));
     net.elems.push((format!("{name}.s"), Elem::OpAmp { p: b, n: out, out, gain: 1e6, vsat: 1e6 }));
+}
+
+/// What makes an amplifier already in the netlist a real one: an offset voltage in series with
+/// its + input, a bias current into each input, and a slew rate. The offset and the slew rate
+/// rebuild its input stage, so this goes right after `add_opamp`.
+pub fn real_opamp(net: &mut Netlist, name: &str, p: usize, n: usize, offset: f64, bias: f64, slew: f64) {
+    if bias != 0.0 {
+        net.elems.push((format!("{name}.ib+"), Elem::I { p, n: 0, wave: Wave::Dc(bias) }));
+        net.elems.push((format!("{name}.ib-"), Elem::I { p: n, n: 0, wave: Wave::Dc(bias) }));
+    }
+    // The first stage is the element that carries the amplifier's own name.
+    let Some(at) = net.elems.iter().position(|(e, x)| e == name && matches!(x, Elem::OpAmp { .. })) else { return };
+    let mut plus = p;
+    if offset != 0.0 {
+        plus = net.nodes;
+        net.nodes += 1;
+        net.elems.push((format!("{name}.vos"), Elem::V { p: plus, n: p, wave: Wave::Dc(offset), ac: 0.0 }));
+        if let Elem::OpAmp { p: input, .. } = &mut net.elems[at].1 {
+            *input = plus;
+        }
+    }
+    if slew <= 0.0 {
+        return;
+    }
+    // With a slew rate the first stage gives a current, limited, into the capacitor that
+    // makes the pole: its voltage cannot change faster than imax / c.
+    let Elem::OpAmp { out: a, gain, vsat, .. } = net.elems[at].1 else { return };
+    let cap = net.elems.iter().position(|(e, _)| *e == format!("{name}.c"));
+    let (c, gbw, b) = match cap.map(|k| &net.elems[k].1) {
+        Some(Elem::C { a: b, c, .. }) => (*c, gain / (2.0 * std::f64::consts::PI * c * 1e3), *b),
+        // An ideal amplifier gets a pole to slew on: 1 MHz.
+        _ => (1e-9, 1e6, usize::MAX),
+    };
+    if b == usize::MAX {
+        // No pole yet: make the two inner nodes and the follower, as `add_opamp` would.
+        let Elem::OpAmp { out, .. } = net.elems[at].1 else { return };
+        let (inner, follow) = (net.nodes, net.nodes);
+        net.nodes += 1;
+        let gm = 2.0 * std::f64::consts::PI * gbw * c;
+        net.elems[at].1 = Elem::Gt { p: 0, n: inner, cp: plus, cn: n, gm, imax: slew * c };
+        net.elems.push((format!("{name}.r"), Elem::R { a: inner, b: 0, r: gain / gm }));
+        net.elems.push((format!("{name}.c"), Elem::C { a: inner, b: 0, c }));
+        net.elems.push((format!("{name}.s"), Elem::OpAmp { p: follow, n: out, out, gain: 1e6, vsat }));
+        return;
+    }
+    let gm = 2.0 * std::f64::consts::PI * gbw * c;
+    net.elems[at].1 = Elem::Gt { p: 0, n: b, cp: plus, cn: n, gm, imax: slew * c };
+    // The resistor that went from the first stage to the capacitor now sets the DC gain, and
+    // the follower is what saturates.
+    for (e, x) in net.elems.iter_mut() {
+        if *e == format!("{name}.r") {
+            *x = Elem::R { a: b, b: 0, r: gain / gm };
+        } else if *e == format!("{name}.s")
+            && let Elem::OpAmp { vsat: limit, .. } = x
+        {
+            *limit = vsat;
+        }
+    }
+    let _ = a;
 }
 
 /// Phase without the jumps of 360° at ±180°.
@@ -1565,6 +1677,25 @@ fn more_examples() -> Vec<(&'static str, Schematic)> {
         p.label = "16 niveles: escalones de 5/16 V".into();
     }
     out.push(("Cuantización: conversor A/D seguido de D/A", d.done(AnKind::Tran, |a| a.stop = "20m".into())));
+
+    // Thévenin of a bridge, seen from its two middle points: 4.167 V behind 1.417 kΩ.
+    let mut d = Draw::new();
+    let v = d.part(K::Vdc, 40.0, 120.0, 0, &["10"]);
+    let r1 = d.part(K::Resistor, 150.0, 40.0, 1, &["1k"]);
+    let r2 = d.part(K::Resistor, 150.0, 170.0, 1, &["2k"]);
+    let r3 = d.part(K::Resistor, 360.0, 40.0, 1, &["3k"]);
+    let r4 = d.part(K::Resistor, 360.0, 170.0, 1, &["1k"]);
+    let ab = d.part(K::ProbeDiff, 240.0, 110.0, 0, &[]);
+    if let Some(p) = d.0.part_mut(ab) {
+        p.label = "ab".into();
+    }
+    d.wires(&[((v, 0), (r1, 0)), ((v, 0), (r3, 0)), ((r1, 1), (r2, 0)), ((r3, 1), (r4, 0)), ((ab, 0), (r1, 1)), ((ab, 1), (r3, 1))]);
+    d.ground(260.0, 290.0, &[(v, 1), (r2, 1), (r4, 1)]);
+    let note = d.part(K::Text, 60.0, 330.0, 0, &[]);
+    if let Some(p) = d.0.part_mut(note) {
+        p.label = "Toca la sonda «ab» y pulsa Thévenin".into();
+    }
+    out.push(("Equivalente Thévenin de un puente", d.done(AnKind::Op, |_| {})));
 
     // Parametric: the same RC with three capacitors, the three answers together.
     let mut d = Draw::new();
