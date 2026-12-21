@@ -464,13 +464,28 @@ pub fn example_link(name: &str) -> String {
 /// For each page of the guides that has examples: where it goes (repository/page) and the box
 /// to paste at the end of that page, «Pruébalo en JeraSim», with a link to each example.
 pub fn guide_boxes() -> Vec<(String, String)> {
+    let names: Vec<String> = examples().into_iter().map(|(_, p)| p.name).collect();
+    // One example may belong to several guides, so iterate the table, not the examples:
+    // each row adds its matching examples to its page (the same example can land on more
+    // than one subject's page).
     let mut pages: Vec<(String, String, Vec<String>)> = Vec::new();
-    for (_, p) in examples() {
-        let Some(g) = GUIDES.iter().find(|g| p.name.starts_with(g.0)) else { continue };
+    for g in GUIDES {
+        let matched: Vec<&String> = names.iter().filter(|n| n.starts_with(g.0)).collect();
+        if matched.is_empty() {
+            continue;
+        }
         let key = format!("{}/{}", g.2, g.3);
-        match pages.iter_mut().find(|x| x.0 == key) {
-            Some(page) => page.2.push(p.name.clone()),
-            None => pages.push((key, g.4.to_string(), vec![p.name.clone()])),
+        let page = match pages.iter_mut().find(|x| x.0 == key) {
+            Some(page) => page,
+            None => {
+                pages.push((key.clone(), g.4.to_string(), Vec::new()));
+                pages.iter_mut().find(|x| x.0 == key).unwrap()
+            }
+        };
+        for m in matched {
+            if !page.2.contains(m) {
+                page.2.push(m.clone());
+            }
         }
     }
     pages.sort();
@@ -601,6 +616,79 @@ const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
     ("Sistema de segundo orden", "Regulación automática", "Regulaci-n-autom-tica", "tema-05.html", "T5 Análisis temporal: primer y segundo orden"),
     ("Red de adelanto de fase", "Regulación automática", "Regulaci-n-autom-tica", "tema-09.html", "T9 Compensadores de adelanto y atraso"),
     ("Cuantización", "Control por computador", "Control-por-computador-GIEIA", "tema-3.html", "T3 Muestreo y Fourier"),
+    // Un mismo ejemplo también se enlaza desde otras asignaturas donde encaja: el simulador
+    // abre cualquier ejemplo por su nombre, así que estas filas reutilizan los de arriba.
+    ("Sistema de segundo orden", "Ingeniería de control", "Ingenieria-de-control", "tema-1.html", "T1 Sistemas controlados"),
+    ("Red de adelanto de fase", "Ingeniería de control", "Ingenieria-de-control", "tema-4.html", "T4 Estructuras de control"),
+    (
+        "Sistema de segundo orden",
+        "Modelado y Simulación de Sistemas",
+        "Modelado-y-Simulaci-n-de-Sistemas",
+        "tema-1-2.html",
+        "T1–T2 De la física a la función de transferencia",
+    ),
+    ("Divisor de tensión", "Física II", "F-sica-II", "tema-04.html", "T4 Corriente continua y circuitos"),
+    ("Divisor de corriente", "Física II", "F-sica-II", "tema-04.html", "T4 Corriente continua y circuitos"),
+    ("Equivalente Thévenin", "Física II", "F-sica-II", "tema-04.html", "T4 Corriente continua y circuitos"),
+    ("Método de nudos", "Física II", "F-sica-II", "tema-04.html", "T4 Corriente continua y circuitos"),
+    ("Filtro RC", "Física II", "F-sica-II", "tema-04.html", "T4 Corriente continua y circuitos"),
+    ("Circuito RL", "Física II", "F-sica-II", "tema-04.html", "T4 Corriente continua y circuitos"),
+    ("RLC serie", "Física II", "F-sica-II", "tema-08.html", "T8 Corriente alterna"),
+    ("Potencia en alterna", "Física II", "F-sica-II", "tema-08.html", "T8 Corriente alterna"),
+    ("Trifásica", "Electrotecnia", "Electrotecnia", "tema-05.html", "T5 Máquinas de alterna y vectores espaciales"),
+    ("Potencia trifásica", "Electrotecnia", "Electrotecnia", "tema-05.html", "T5 Máquinas de alterna y vectores espaciales"),
+    (
+        "Rectificador de media onda",
+        "Diseño y simulación electrónica",
+        "Dise-o-y-simulaci-n-electr-nica",
+        "tema-02.html",
+        "T2 Fuentes de alimentación lineales",
+    ),
+    (
+        "Rectificador en puente",
+        "Diseño y simulación electrónica",
+        "Dise-o-y-simulaci-n-electr-nica",
+        "tema-02.html",
+        "T2 Fuentes de alimentación lineales",
+    ),
+    (
+        "Regulador con Zener",
+        "Diseño y simulación electrónica",
+        "Dise-o-y-simulaci-n-electr-nica",
+        "tema-03.html",
+        "T3 Reguladores: zener, lineales y LDO",
+    ),
+    ("Filtro activo paso bajo", "Diseño y simulación electrónica", "Dise-o-y-simulaci-n-electr-nica", "tema-08.html", "T8 Filtros pasivos y activos"),
+    ("Analizador de Bode", "Diseño y simulación electrónica", "Dise-o-y-simulaci-n-electr-nica", "tema-08.html", "T8 Filtros pasivos y activos"),
+    ("Filtro RC", "Diseño y simulación electrónica", "Dise-o-y-simulaci-n-electr-nica", "tema-08.html", "T8 Filtros pasivos y activos"),
+    (
+        "Segmento",
+        "Sistemas basados en microprocesador",
+        "Sistemas-basados-en-microprocesador",
+        "tema-07.html",
+        "T7 Periféricos: displays, teclados y actuadores",
+    ),
+    (
+        "LED con resistencia",
+        "Sistemas basados en microprocesador",
+        "Sistemas-basados-en-microprocesador",
+        "tema-07.html",
+        "T7 Periféricos: displays, teclados y actuadores",
+    ),
+    (
+        "Divisor de frecuencia con biestable D",
+        "Sistemas basados en microprocesador",
+        "Sistemas-basados-en-microprocesador",
+        "tema-05.html",
+        "T5 El temporizador TMR0 y el divisor de frecuencias",
+    ),
+    (
+        "Contador de módulo ajustable",
+        "Sistemas basados en microprocesador",
+        "Sistemas-basados-en-microprocesador",
+        "tema-05.html",
+        "T5 El temporizador TMR0 y el divisor de frecuencias",
+    ),
 ];
 
 /// The guide an example follows, by its name.
