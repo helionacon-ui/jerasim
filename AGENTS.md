@@ -12,3 +12,4 @@
 - Engine changes need a test in `crates/engine/tests/it/main.rs` that would fail without them.
 - Look at the app: `cargo run -p jerasim --bin jerasim-preview -- --device a54|tab`, with
   JERASIM_SKIN, JERASIM_EXAMPLE, JERASIM_TAB and JERASIM_SUB to open on a page.
+- The manual (docs/manual/make_manual.py, PDF beside it) is updated in the same change as any new part, page or button.

@@ -175,9 +175,7 @@ pub fn examples() -> Vec<(&'static str, Project)> {
     for m in [0, 2, 3, 5, 6, 7, 8, 9] {
         k.cells[m] = logic::Val::One;
     }
-    for m in 10..16 {
-        k.cells[m] = logic::Val::X;
-    }
+    k.cells[10..16].fill(logic::Val::X);
     out.push((
         "Karnaugh",
         Project { name: "Segmento «a» del display BCD (con indiferencias)".into(), tool: Tool::Kmap, kmap: k, ..Default::default() },

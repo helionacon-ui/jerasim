@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Builds docs/manual/JeraSim - Manual de uso.pdf. Needs reportlab and the DejaVu fonts.
+The pictures in docs/manual/img are the app itself (jerasim-preview with JERASIM_SKIN,
+JERASIM_EXAMPLE and JERASIM_SUB). Run from the repository root: python3 docs/manual/make_manual.py
+Whenever a part, a page or a button is added to the app, add it here in the same change."""
+import os
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.lib import colors
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import BaseDocTemplate, PageTemplate, Frame, Paragraph, Spacer, PageBreak, Table, TableStyle, Image, KeepTogether, NextPageTemplate
+from reportlab.platypus.tableofcontents import TableOfContents
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+FONTS = "/usr/share/fonts/truetype/dejavu/"
+for name, file in [("Sans", "DejaVuSans.ttf"), ("Sans-Bold", "DejaVuSans-Bold.ttf"), ("Sans-Oblique", "DejaVuSans-Oblique.ttf"), ("Mono", "DejaVuSansMono.ttf")]:
+    pdfmetrics.registerFont(TTFont(name, FONTS + file))
+pdfmetrics.registerFontFamily("Sans", normal="Sans", bold="Sans-Bold", italic="Sans-Oblique", boldItalic="Sans-Bold")
+
+BLUE, DEEP = colors.HexColor("#1f4fd1"), colors.HexColor("#1638a0")
+TINT, RULE = colors.HexColor("#eef2fb"), colors.HexColor("#c9d3ec")
+INK, DIM = colors.HexColor("#1c2333"), colors.HexColor("#5b6478")
+
+body = ParagraphStyle("body", fontName="Sans", fontSize=9.8, leading=14, textColor=INK, spaceAfter=5)
+small = ParagraphStyle("small", parent=body, fontSize=8.4, leading=11.4, textColor=DIM)
+h1 = ParagraphStyle("h1", fontName="Sans-Bold", fontSize=19, leading=23, textColor=BLUE, spaceAfter=9)
+h2 = ParagraphStyle("h2", fontName="Sans-Bold", fontSize=12.5, leading=16, textColor=DEEP, spaceBefore=10, spaceAfter=5, keepWithNext=1)
+cell = ParagraphStyle("cell", parent=body, fontSize=8.8, leading=11.8, spaceAfter=0)
+head_cell = ParagraphStyle("head_cell", fontName="Sans-Bold", fontSize=8.8, leading=11, textColor=colors.white)
+step = ParagraphStyle("step", parent=body, leftIndent=16, bulletIndent=0, spaceAfter=3)
+note = ParagraphStyle("note", parent=body, backColor=TINT, borderColor=RULE, borderWidth=0.6, borderPadding=6, spaceBefore=6, spaceAfter=10)
+toc1 = ParagraphStyle("toc1", fontName="Sans-Bold", fontSize=10.5, leading=18, textColor=INK)
+toc2 = ParagraphStyle("toc2", fontName="Sans", fontSize=9.2, leading=13.5, leftIndent=14, textColor=DIM)
+W = A4[0] - 36 * mm
+story = []
+
+
+def P(t, s=body):
+    story.append(Paragraph(t, s))
+
+
+def H1(t):
+    story.append(PageBreak())
+    P(t, h1)
+
+
+def H2(t):
+    P(t, h2)
+
+
+def steps(items):
+    for i, t in enumerate(items, 1):
+        story.append(Paragraph(t, step, bulletText=f"{i}."))
+    story.append(Spacer(1, 4))
+
+
+def table(rows, widths):
+    data = [[Paragraph(c, head_cell) for c in rows[0]]] + [[Paragraph(c, cell) for c in r] for r in rows[1:]]
+    t = Table(data, colWidths=[w * W for w in widths], repeatRows=1)
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), BLUE), ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, TINT]), ("GRID", (0, 0), (-1, -1), 0.4, RULE),
+                           ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+    story.append(t)
+    story.append(Spacer(1, 8))
+
+
+def pic(name, caption, width=1.0):
+    path = os.path.join(HERE, "img", name + ".png")
+    from reportlab.lib.utils import ImageReader
+    iw, ih = ImageReader(path).getSize()
+    w = W * width
+    img = Image(path, width=w, height=w * ih / iw)
+    t = Table([[img]], colWidths=[w + 4])
+    t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, RULE), ("LEFTPADDING", (0, 0), (-1, -1), 2), ("RIGHTPADDING", (0, 0), (-1, -1), 2), ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+    story.append(KeepTogether([t, Paragraph(caption, small), Spacer(1, 6)]))
+
+
+class Doc(BaseDocTemplate):
+    def afterFlowable(self, f):
+        if isinstance(f, Paragraph) and f.style.name in ("h1", "h2"):
+            self.notify("TOCEntry", (0 if f.style.name == "h1" else 1, f.getPlainText(), self.page))
+
+
+def cover(c, doc):
+    w, h = A4
+    c.setFillColor(BLUE)
+    c.rect(0, 0, w, h, fill=1, stroke=0)
+    c.drawImage(os.path.join(ROOT, "assets", "icon-1024.png"), w / 2 - 55 * mm, h - 150 * mm, 110 * mm, 110 * mm)
+    c.setFillColor(colors.white)
+    c.setFont("Sans-Bold", 40)
+    c.drawCentredString(w / 2, h - 175 * mm, "JeraSim")
+    c.setFont("Sans", 15)
+    c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
+    c.setFont("Sans", 10.5)
+    c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Máquinas de Moore y Mealy · Karnaugh · Memorias")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 0.1 · fase 1 (digital)")
+
+
+def page(c, doc):
+    w, h = A4
+    c.setStrokeColor(RULE)
+    c.line(18 * mm, h - 14 * mm, w - 18 * mm, h - 14 * mm)
+    c.setFont("Sans", 8)
+    c.setFillColor(DIM)
+    c.drawString(18 * mm, h - 11.5 * mm, "JeraSim · Manual de uso")
+    c.drawRightString(w - 18 * mm, 10 * mm, str(doc.page))
+
+
+# ---------------------------------------------------------------- contents
+story += [NextPageTemplate("page"), PageBreak()]
+P("Contenido", ParagraphStyle("toc_title", parent=h1))
+toc = TableOfContents()
+toc.levelStyles = [toc1, toc2]
+story.append(toc)
+
+H1("1. Empezar")
+H2("Instalar")
+steps(["En el móvil o la tablet abre <b>github.com/helionacon-ui/jerasim</b>, entra en <b>Releases</b> y luego en <b>ultima</b>.",
+       "Descarga el archivo que acaba en <b>-android-aarch64.apk</b> y ábrelo.",
+       "Si Android pregunta, permite instalar desde el navegador. Las versiones nuevas se instalan encima sin perder tus proyectos."])
+H2("Elegir la interfaz")
+P("Al arrancar, JeraSim pregunta con qué interfaz quieres trabajar. Las dos hacen lo mismo y abren los mismos archivos; solo cambia el aspecto y dónde están las cosas.")
+pic("elegir", "La primera pantalla. Marca «Recordar mi elección» para que no vuelva a preguntar.", 0.8)
+table([["Interfaz", "Para quien viene de", "Cómo es"],
+       ["Banco de trabajo", "Multisim", "Hoja blanca con puntos, componentes por familias a la izquierda (en tablet), cables rojos que pasan a verde cuando valen 1."],
+       ["Esquema clásico", "LTspice", "Una sola barra arriba, hoja gris con rejilla, dibujo en azul oscuro y cables que pasan a rojo cuando valen 1."]], [0.2, 0.2, 0.6])
+P("Para cambiar de interfaz más tarde pulsa el botón <b>Interfaz</b> de la barra superior.")
+H2("Las cuatro pestañas")
+table([["Pestaña", "Para qué"],
+       ["Circuito", "Montar y simular circuitos con puertas, biestables, bloques y memorias."],
+       ["Máquina de estados", "Dibujar un autómata de Moore o de Mealy, simularlo y diseñarlo hasta el circuito."],
+       ["Karnaugh", "Simplificar funciones de 2 a 6 variables, con los grupos explicados."],
+       ["Analógico", "Todavía no simula nada: es la fase 2 (ver el capítulo 7)."]], [0.25, 0.75])
+P("En el móvil la barra se compacta: <b>Nuevo, Abrir, Guardar, Guardar como</b> y <b>Ejemplos</b> están dentro del botón <b>Archivo</b>.")
+pic("movil", "La misma app en un móvil (Galaxy A54).", 0.3)
+
+H1("2. Circuito")
+pic("circuito", "Un contador síncrono de 2 bits con biestables T en la interfaz Banco de trabajo.")
+H2("Montar un circuito")
+steps(["Pulsa un componente de la lista (en móvil, antes <b>+ Componente</b>): aparece en el centro de la hoja.",
+       "Arrástralo a su sitio. Se coloca solo sobre la rejilla.",
+       "Para unir dos piezas toca una <b>salida</b> (punto a la derecha de la pieza) y después una <b>entrada</b> (punto a la izquierda). También puedes arrastrar de una a otra.",
+       "Para quitar un cable toca la entrada a la que llega.",
+       "Toca una pieza para seleccionarla: abajo salen su nombre y sus opciones (número de entradas de una puerta, periodo de un reloj, contenido de una memoria) y el botón <b>Borrar</b>."])
+P("<b>Los cables se trazan solos.</b> Van en tramos horizontales y verticales rodeando las piezas, salen por la derecha de la salida y entran por la izquierda de la entrada. Los que vienen de la misma salida comparten camino y se separan en un punto gordo (un nudo); los de salidas distintas pueden cruzarse, pero nunca van uno encima de otro. Un cruce sin punto no es una conexión.", note)
+P("Con dos dedos se acerca y aleja la hoja; arrastrando el fondo se mueve. <b>Encajar</b> lo centra todo.")
+H2("Simular")
+table([["Botón", "Qué hace"],
+       ["(tocar un interruptor)", "Lo cambia entre 0 y 1. El circuito responde al instante."],
+       ["Paso", "Avanza medio periodo de reloj: dos pasos son un ciclo completo. Los biestables cambian en el flanco de subida."],
+       ["Reloj", "Deja correr el reloj a la velocidad del deslizador (pasos por segundo). Vuelve a pulsar para parar."],
+       ["Reiniciar", "Pone a 0 biestables, contadores y registros, devuelve las RAM a su contenido inicial y borra el cronograma."],
+       ["Cronograma", "Muestra u oculta las señales en el tiempo: relojes, interruptores y LED. Ponles nombre para reconocerlas."],
+       ["Tabla de verdad", "Prueba todas las combinaciones de los interruptores y apunta cada LED. Solo para circuitos sin biestables ni reloj. Desde ella, un botón lleva cada salida a Karnaugh."]], [0.27, 0.73])
+P("Si aparece el aviso <b>«No se estabiliza»</b> hay un lazo de puertas que oscila (por ejemplo, un número impar de inversores en anillo).")
+H2("Componentes")
+table([["Familia", "Piezas", "Notas"],
+       ["Entradas y salidas", "Interruptor, Reloj, Constante 0, Constante 1, LED, Display de 7 segmentos", "El display recibe un número de 4 bits (8, 4, 2, 1) y lo muestra en hexadecimal."],
+       ["Puertas", "NOT, Buffer, AND, OR, NAND, NOR, XOR, XNOR", "De 2 a 8 entradas (botones − y + al seleccionarla). Una entrada sin cable no cuenta."],
+       ["Biestables", "D, JK, T, SR y Latch D", "Activos por flanco de subida, con salidas Q y Q'. El latch es transparente mientras EN vale 1."],
+       ["Bloques", "Multiplexor 2:1 y 4:1, Decodificador 2:4 y 3:8, Sumador de 4 bits, Contador de 4 bits, Registro de 4 bits", "El contador tiene EN (si no se conecta, cuenta siempre) y CLR síncrono. Contador y registro muestran su valor."],
+       ["Memorias", "ROM 4×4 y 16×8, RAM 4×4 y 16×4", "Ver el apartado siguiente."]], [0.2, 0.42, 0.38])
+H2("Memorias")
+pic("memoria", "Una ROM con la tabla de cuadrados: la dirección 3 da 9 en el display.", 0.8)
+steps(["<b>ROM</b>: selecciónala y pulsa <b>Editar contenido</b>. Escribe una palabra por dirección; al lado se ve en binario.",
+       "<b>RAM</b>: lee siempre la dirección A por las salidas DO. Escribe el dato DI en el flanco de subida de CLK si WE vale 1.",
+       "En «Editar contenido» de una RAM, la columna <b>Ahora</b> enseña lo que guarda en este momento de la simulación."])
+
+H1("3. Máquina de estados")
+P("Sirve para los ejercicios de autómatas de Moore y de Mealy: del enunciado al diagrama, la tabla, la simulación y el circuito. Arriba se elige <b>Moore</b> o <b>Mealy</b> y se escriben los nombres de las entradas y de las salidas, separados por espacios.")
+pic("estados", "El detector de la secuencia 101 como máquina de Mealy. Cada flecha lleva entrada/salida.")
+H2("Dibujar el diagrama")
+steps(["<b>+ Estado</b> añade un círculo. Arrástralo donde quieras.",
+       "Tócalo para cambiar su nombre. En Moore, también su salida (un dígito por cada salida).",
+       "<b>Nueva transición desde aquí</b> y después toca el estado de destino (el mismo estado para un lazo).",
+       "Toca la etiqueta de una flecha para escribir su entrada y, en Mealy, su salida. Un guion <b>-</b> vale por 0 y por 1.",
+       "<b>Inicial</b> marca el estado de arranque (lleva una flecha que entra desde la izquierda)."])
+P("Pulsar <b>Moore</b> o <b>Mealy</b> con una máquina ya dibujada la <b>convierte</b> al otro tipo. <b>Reducir estados</b> une los estados equivalentes.", note)
+H2("Tabla")
+pic("tabla", "La tabla de estados y la comprobación de que no falta ninguna transición.", 0.85)
+H2("Simular")
+P("Escribe la secuencia de entrada, un valor por flanco de reloj. Con dos entradas, cada paso son dos dígitos (10 01 11).")
+pic("simular", "Cada fila es un flanco: estado, entrada, salida y estado siguiente.", 0.85)
+P("En <b>Moore</b> la salida de cada fila es la del estado en que está la máquina antes del flanco; en <b>Mealy</b>, la de la transición. Por eso el detector de Moore da el 1 un flanco más tarde que el de Mealy.")
+H2("Diseño")
+pic("diseno", "Códigos, ecuaciones de los biestables y el mapa de Karnaugh de cada una.")
+steps(["Elige los <b>códigos</b>: binario, Gray o uno por estado.",
+       "Elige los <b>biestables</b>: D, JK o T.",
+       "Se calculan las ecuaciones de cada entrada de biestable y de cada salida, ya simplificadas, cada una con su mapa y sus grupos. Los códigos que no usa ningún estado se aprovechan como indiferencias (X).",
+       "<b>Generar el circuito y simularlo</b> monta el circuito en la pestaña Circuito. Mueve el interruptor de entrada y pulsa <b>Paso</b> dos veces por cada flanco."])
+pic("clasico", "El circuito generado para el detector de Mealy, en la interfaz Esquema clásico.", 0.85)
+
+H1("4. Karnaugh")
+pic("karnaugh", "El segmento «a» de un display BCD, con indiferencias en las combinaciones 10 a 15.", 0.85)
+steps(["Elige el número de variables (de 2 a 6) y, si quieres, sus nombres. Con 5 y 6 variables salen 2 y 4 mapas, uno por cada valor de las primeras variables.",
+       "Toca cada casilla para cambiarla: 0, 1, X (indiferente). El número pequeño es el minterm.",
+       "O escribe la función y pulsa <b>Rellenar el mapa</b>.",
+       "Debajo aparecen la función mínima, la forma canónica y los grupos uno a uno, con su color, sus casillas y el término que da cada uno.",
+       "<b>Agrupar ceros</b> da el producto de sumas en vez de la suma de productos."])
+table([["Operación", "Se escribe", "Ejemplo"],
+       ["Negación", "A'   o   !A", "A'B"],
+       ["Producto (AND)", "AB   o   A·B   o   A*B", "AB'C"],
+       ["Suma (OR)", "A + B", "A + BC"],
+       ["O exclusiva (XOR)", "A ^ B", "C(A ^ D)"],
+       ["Paréntesis", "( )", "(A + B)'"]], [0.3, 0.4, 0.3])
+P("Los nombres son una letra, con dígitos si hace falta: <b>Q1Q0'</b> son dos variables, Q1 y Q0.", small)
+
+H1("5. Archivos")
+P("Los proyectos se guardan con extensión <b>.jsim</b>. Un proyecto lleva las tres cosas a la vez: el circuito, la máquina de estados y el mapa.")
+table([["Quiero…", "Cómo"],
+       ["Guardar", "<b>Guardar</b>. La primera vez pide un nombre. Un punto junto al nombre avisa de cambios sin guardar."],
+       ["Abrir uno mío", "<b>Abrir</b>: lista los proyectos de la carpeta de JeraSim, el más reciente primero."],
+       ["Pasarlo a otro sitio", "<b>Guardar como</b> y <b>Guardar y copiar a Descargas</b>: queda en Descargas/JeraSim, visible desde cualquier gestor de archivos."],
+       ["Abrir uno que me han pasado", "Tócalo en el gestor de archivos o en el correo y elige <b>Abrir con JeraSim</b> (o Compartir). También aparece en <b>Abrir</b> si está en Descargas/JeraSim."],
+       ["Copiarlos por cable USB", "Carpeta Android/data/io.github.helionacon.jerasim/files/JeraSim de la tablet."]], [0.3, 0.7])
+P("La app no pide ningún permiso de almacenamiento. Lo que tengas en pantalla se conserva aunque cierres la app sin guardar, y si abres otro proyecto con cambios pendientes, pregunta antes. Cada guardado se escribe entero o no se escribe: un corte a medias no estropea el archivo. Se abren bien los archivos venidos de Windows.", note)
+
+H1("6. Ejemplos incluidos")
+table([["Grupo", "Ejemplo", "Qué enseña"],
+       ["Máquinas de estados", "Detector de 101 (Mealy)", "Tres estados, con solapamiento. Diseño: D1 = Q0·X', D0 = X, Z = Q1·X."],
+       ["Máquinas de estados", "Detector de 101 (Moore)", "Cuatro estados; la salida llega un flanco después."],
+       ["Máquinas de estados", "Contador módulo 4 arriba/abajo", "Dos salidas y una entrada de sentido."],
+       ["Circuitos combinacionales", "Semisumador", "XOR y AND; prueba la tabla de verdad."],
+       ["Memorias", "ROM con la tabla de cuadrados", "ROM 4×4 y display de 7 segmentos."],
+       ["Circuitos secuenciales", "Contador síncrono de 2 bits", "Biestables T y cronograma."],
+       ["Karnaugh", "Segmento «a» del display BCD", "Indiferencias: F = A + C + BD + B'D'."]], [0.25, 0.33, 0.42])
+
+H1("7. Lo que todavía no hace")
+P("Esta versión es la <b>fase 1: la parte digital</b>. La pestaña Analógico no simula nada todavía. Queda para la fase 2:")
+for t in ["Editor de esquemas analógicos: resistencias, condensadores, bobinas, fuentes, diodos, transistores y operacionales.",
+          "Análisis de punto de trabajo, transitorio, barrido en continua y respuesta en frecuencia.",
+          "Abrir esquemas .asc y listas de conexiones .cir, e importar modelos .lib y .sub.",
+          "Instrumentos: osciloscopio, multímetro y diagrama de Bode."]:
+    story.append(Paragraph(t, step, bulletText="•"))
+P("En la parte digital, por ahora los cables son de un bit (no hay buses), no se pueden hacer subcircuitos y no hay deshacer.", body)
+
+doc = Doc(os.path.join(HERE, "JeraSim - Manual de uso.pdf"), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=20 * mm, bottomMargin=17 * mm, title="JeraSim - Manual de uso", author="JeraSim")
+frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="f")
+doc.addPageTemplates([PageTemplate("cover", [frame], onPage=cover), PageTemplate("page", [frame], onPage=page)])
+doc.multiBuild(story)
+print(doc.filename)

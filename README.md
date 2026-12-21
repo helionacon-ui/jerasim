@@ -24,6 +24,10 @@ La pestaña «Analógico» todavía no simula. Pendiente: motor tipo SPICE (punt
 transitorio, barrido en continua, respuesta en frecuencia), editor de esquemas analógicos,
 abrir `.asc` y `.cir`, importar modelos `.lib`/`.sub`, e instrumentos (osciloscopio, Bode).
 
+## Manual
+
+[JeraSim - Manual de uso (PDF)](docs/manual/JeraSim%20-%20Manual%20de%20uso.pdf). Se regenera con `python3 docs/manual/make_manual.py`; cada función nueva de la app se añade al manual en el mismo cambio.
+
 ## Descargar
 
 Cada cambio en `main` compila el APK en GitHub Actions y lo deja en
