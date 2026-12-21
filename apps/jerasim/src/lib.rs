@@ -96,6 +96,8 @@ pub(crate) struct Env<'a> {
     pub say: &'a mut Option<(String, bool)>,
     /// A page asks to show another one.
     pub goto: &'a mut Option<Tool>,
+    /// The user's own models and parts.
+    pub library: &'a mut jerasim_engine::userlib::UserLib,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -125,6 +127,9 @@ struct Saved {
     project: Option<String>,
     file_name: String,
     tab: Tab,
+    /// The user's own library of models and parts, as text.
+    #[serde(default)]
+    library: String,
 }
 
 enum Dialog {
@@ -132,6 +137,7 @@ enum Dialog {
     SaveAs,
     Examples,
     Exercises,
+    Library,
     Help,
     /// There are changes not saved; this is what was asked for.
     Unsaved(Box<(Project, String)>),
@@ -176,6 +182,9 @@ pub struct App {
     shot: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>>,
     exports: u32,
     practice: Option<Practice>,
+    library: jerasim_engine::userlib::UserLib,
+    /// The library as it is being edited in its window.
+    library_text: String,
 }
 
 fn insets(rect: [i32; 4], screen_px: [f32; 2], ppp: f32) -> [f32; 4] {
@@ -235,6 +244,8 @@ impl App {
             shot: Default::default(),
             exports: 0,
             practice: None,
+            library: jerasim_engine::userlib::UserLib::parse(&saved.library),
+            library_text: String::new(),
         };
         app.startup_env();
         app.seen = app.project.clone();
@@ -258,6 +269,9 @@ impl App {
             && let Some((_, p)) = jerasim_engine::examples().into_iter().find(|e| e.1.name.contains(&name))
         {
             self.load(p, String::new());
+        }
+        if let Some(text) = var("JERASIM_LIBRARY").and_then(|path| std::fs::read_to_string(path).ok()) {
+            self.library = jerasim_engine::userlib::UserLib::parse(&text);
         }
         if let Some(index) = var("JERASIM_EXERCISE").and_then(|v| v.parse().ok()) {
             self.start_practice(index, 7);
@@ -555,9 +569,11 @@ impl App {
                     self.project.netlist.push('\n');
                 }
                 self.project.netlist.push_str(&format!("* --- {name} ---\n{text}\n"));
+                // And into the user's library, to use them on the sheet too.
+                let (models, parts) = self.library.merge(jerasim_engine::userlib::UserLib::parse(&text));
                 self.tab = Tab::Analog;
                 self.analog.open_list();
-                self.say(format!("Modelos de {name} añadidos al final de la lista"), false);
+                self.say(format!("{name}: {models} modelos y {parts} elementos añadidos a tu biblioteca, y su texto al final de la lista"), false);
             }
             _ => match Project::from_json(&text) {
                 Ok(p) => {
@@ -904,6 +920,40 @@ impl App {
                     }
                 });
             }
+            Dialog::Library => {
+                centre(egui::Window::new("Mi biblioteca")).open(&mut open).show(ctx, |ui| {
+                    ui.set_width(ui.available_width().min(560.0));
+                    ui.label(
+                        RichText::new("Tus modelos y elementos, escritos como en una biblioteca SPICE. Un modelo es una línea .model; un elemento, un bloque de .subckt a .ends. También puedes abrir un archivo .lib, .sub o .mod y se añade aquí.")
+                            .color(pal.dim)
+                            .small(),
+                    );
+                    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                        ui.add(egui::TextEdit::multiline(&mut self.library_text).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY).desired_rows(12));
+                    });
+                    let read = jerasim_engine::userlib::UserLib::parse(&self.library_text);
+                    ui.label(format!("Se leen {} modelos y {} elementos.", read.models.len(), read.parts.len()));
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Guardar").clicked() {
+                            self.library = read.clone();
+                            self.say(format!("Biblioteca guardada: {} modelos y {} elementos", read.models.len(), read.parts.len()), false);
+                            keep = false;
+                        }
+                        if ui.button("Añadir un ejemplo").on_hover_text("Un modelo de diodo y un elemento de muestra, para ver cómo se escriben").clicked() {
+                            self.library_text.push_str(LIBRARY_SAMPLE);
+                        }
+                        if ui.button("Exportar").on_hover_text("La biblioteca como archivo .lib, para guardarla o llevarla a otro programa").clicked() {
+                            let bytes = self.library_text.clone().into_bytes();
+                            self.save_bytes("biblioteca.lib", &bytes);
+                        }
+                    });
+                    ui.label(
+                        RichText::new("Modelos: D (IS, N, BV, CJO), NPN y PNP (BF, IS, BR, CJE, CJC), NMOS y PMOS (KP, VTO, LAMBDA, CGS, CGD) y OPAMP (GAIN, VSAT, GBW, VOS, IB, SR). Dentro de un elemento valen las mismas líneas que en la lista de conexiones.")
+                            .color(pal.dim)
+                            .small(),
+                    );
+                });
+            }
             Dialog::Exercises => {
                 centre(egui::Window::new("Ejercicios")).open(&mut open).show(ctx, |ui| {
                     ui.set_width(ui.available_width().min(520.0));
@@ -980,6 +1030,17 @@ impl App {
     }
 }
 
+/// What «Añadir un ejemplo» writes into the library: one model and one part, to copy from.
+const LIBRARY_SAMPLE: &str = "
+* Un modelo: un diodo Zener de 3,3 V
+.model ZENER3V3 D(IS=1e-14 N=1 BV=3.3)
+* Un elemento: un filtro paso bajo con tres terminales (entrada, salida, masa)
+.subckt PASOBAJO ent sal masa
+R1 ent sal 1.6k
+C1 sal masa 100n
+.ends
+";
+
 const HELP: &[(&str, &str)] = &[
     (
         "Circuito",
@@ -1012,6 +1073,10 @@ const HELP: &[(&str, &str)] = &[
     (
         "Digital en el analógico",
         "En la hoja analógica, la familia «Digital (mixto)» tiene puertas, un inversor con histéresis, un biestable D, un contador de 4 bits y el temporizador 555. Leen tensiones: una entrada vale 1 por encima de la mitad de la «Tensión del 1», y la salida da 0 V o esa tensión. Se cablean con resistencias y condensadores como cualquier pieza; mira los ejemplos del 555 y del contador con la escalera R-2R. Un circuito guardado como bloque en la pestaña Circuito aparece aquí en «Mis bloques digitales» y se usa como una pieza más (hasta 8 entradas y 8 salidas).",
+    ),
+    (
+        "Mi biblioteca",
+        "En la pestaña Analógico, arriba de la lista de componentes está «Mi biblioteca». «Editar…» abre tus modelos (.model) y elementos (.subckt a .ends) como texto; al abrir un archivo .lib, .sub o .mod se añaden solos. En el menú Modelo de una pieza salen tus modelos, y «Guardar esta pieza en mi biblioteca» guarda sus valores. Un elemento tuyo se pone en la hoja como una caja con sus terminales.",
     ),
     (
         "Ejercicios",
@@ -1103,7 +1168,7 @@ impl eframe::App for App {
                     ui.horizontal_wrapped(|ui| self.tabs(ui));
                 });
             }
-            let mut env = Env { pal: &pal, skin, touch: self.touch, wide, say: &mut say, goto: &mut goto };
+            let mut env = Env { pal: &pal, skin, touch: self.touch, wide, say: &mut say, goto: &mut goto, library: &mut self.library };
             match self.tab {
                 Tab::Circuit => self.circuit.show(ui, &mut self.project, &mut env),
                 Tab::Fsm => self.fsm.show(ui, &mut self.project, &mut env),
@@ -1117,6 +1182,10 @@ impl eframe::App for App {
         });
         if let Some((text, error)) = say {
             self.say(text, error);
+        }
+        if std::mem::take(&mut self.analog.open_library) {
+            self.library_text = self.library.text();
+            self.dialog = Some(Dialog::Library);
         }
         if let Some(circuit) = self.kmap.built.take() {
             // The function of the map as a circuit, on the Circuito page; «Deshacer» brings
@@ -1171,6 +1240,7 @@ impl eframe::App for App {
             project: self.project.to_json().ok(),
             file_name: self.file_name.clone(),
             tab: self.tab,
+            library: self.library.text(),
         };
         eframe::set_value(storage, SAVE_KEY, &saved);
     }

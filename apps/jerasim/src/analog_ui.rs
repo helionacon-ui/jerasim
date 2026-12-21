@@ -42,6 +42,8 @@ pub struct AnalogUi {
     live_key: u64,
     /// The Thévenin equivalent last asked for, to show in its window.
     thevenin: Option<Result<Vec<String>, String>>,
+    /// The user asked for the window of their library.
+    pub open_library: bool,
     /// A file to hand to the user (its name and content): the app saves it where it can.
     pub export: Option<(String, Vec<u8>)>,
     pub fit: bool,
@@ -66,6 +68,7 @@ impl Default for AnalogUi {
             live: false,
             live_key: 0,
             thevenin: None,
+            open_library: false,
             export: None,
             fit: true,
         }
@@ -178,7 +181,14 @@ impl AnalogUi {
         self.picker_open = false;
     }
 
-    fn picker(&mut self, ui: &mut egui::Ui, s: &mut Schematic, blocks: &[jerasim_engine::circuit::Block], rect: Rect) {
+    fn picker(
+        &mut self,
+        ui: &mut egui::Ui,
+        s: &mut Schematic,
+        blocks: &[jerasim_engine::circuit::Block],
+        library: &jerasim_engine::userlib::UserLib,
+        rect: Rect,
+    ) {
         ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Buscar pieza…").desired_width(f32::INFINITY));
         let wanted = crate::plain(&self.search);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -193,6 +203,20 @@ impl AnalogUi {
                 });
                 return;
             }
+            egui::CollapsingHeader::new("Mi biblioteca").default_open(true).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for part in &library.parts {
+                        if ui.button(&part.name).clicked() {
+                            self.sel = vec![s.add_custom(&library.standalone(part), self.view.centre(rect))];
+                            self.picker_open = false;
+                        }
+                    }
+                    if ui.button("Editar…").on_hover_text("Tus modelos y elementos: crearlos, cambiarlos o traerlos de un archivo .lib").clicked() {
+                        self.open_library = true;
+                        self.picker_open = false;
+                    }
+                });
+            });
             if !blocks.is_empty() {
                 // The blocks saved in the Circuito page work here too, as digital parts.
                 egui::CollapsingHeader::new("Mis bloques digitales").default_open(true).show(ui, |ui| {
@@ -432,6 +456,37 @@ impl AnalogUi {
                     if let Some(kind) = p.kind.model_kind() {
                         let title = if p.model.is_empty() { "Modelo".to_string() } else { format!("Modelo: {}", p.model) };
                         ui.menu_button(title, |ui| {
+                            // The user's own models first.
+                            for m in env.library.models.iter().filter(|m| m.kind == kind) {
+                                if ui.button(format!("{} · de mi biblioteca", m.name)).clicked() {
+                                    for (i, key) in jerasim_engine::userlib::keys(kind).iter().enumerate() {
+                                        if let (Some(v), Some(slot)) = (m.get(key), p.params.get_mut(i)) {
+                                            *slot = if v != 0.0 && (v.abs() < 1e-3 || v.abs() >= 1e6) { format!("{v:e}") } else { format!("{v}") };
+                                        }
+                                    }
+                                    p.model = m.name.clone();
+                                    ui.close();
+                                }
+                            }
+                            if ui
+                                .button("Guardar esta pieza en mi biblioteca")
+                                .on_hover_text("Sus valores de ahora pasan a ser un modelo tuyo, para usarlo en otras piezas y otros proyectos")
+                                .clicked()
+                            {
+                                let known = jerasim_engine::library::find(&p.model).is_some();
+                                let name = if p.model.is_empty() || known { format!("{}_{}", kind.to_uppercase(), p.label) } else { p.model.clone() };
+                                let params = jerasim_engine::userlib::keys(kind)
+                                    .iter()
+                                    .enumerate()
+                                    .filter_map(|(i, key)| Some((key.to_string(), jerasim_engine::analog::parse_value(p.params.get(i)?)?)))
+                                    .collect();
+                                let one = jerasim_engine::userlib::UserModel { name: name.clone(), kind: kind.to_string(), params };
+                                env.library.merge(jerasim_engine::userlib::UserLib { models: vec![one], parts: Vec::new() });
+                                p.model = name.clone();
+                                *env.say = Some((format!("Guardado el modelo «{name}» en tu biblioteca"), false));
+                                ui.close();
+                            }
+                            ui.separator();
                             for m in jerasim_engine::library::MODELS.iter().filter(|m| m.kind == kind) {
                                 if ui.button(format!("{} · {}", m.name, m.about)).clicked() {
                                     let keys: &[&str] = match kind {
@@ -510,13 +565,13 @@ impl AnalogUi {
                 ui,
                 |ui| {
                     ui.label(RichText::new("Componentes").strong());
-                    self.picker(ui, s, blocks, full);
+                    self.picker(ui, s, blocks, env.library, full);
                 },
             );
         } else if self.picker_open {
             let mut open = true;
             egui::Window::new("Componentes analógicos").open(&mut open).collapsible(false).default_size([320.0, 420.0]).show(ui.ctx(), |ui| {
-                self.picker(ui, s, blocks, full);
+                self.picker(ui, s, blocks, env.library, full);
             });
             self.picker_open &= open;
         }
@@ -1689,7 +1744,7 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
                 if selected { pal.accent } else { pal.text },
             );
         }
-        K::FlipD | K::FlipJk | K::Comparator | K::Adc4 | K::Dac4 | K::Counter4 | K::Timer555 | K::Block { .. } => {
+        K::FlipD | K::FlipJk | K::Comparator | K::Adc4 | K::Dac4 | K::Counter4 | K::Timer555 | K::Block { .. } | K::Custom { .. } => {
             let [w, h] = p.kind.size();
             let inset = if p.kind == K::Timer555 { 8.0 } else { 0.0 };
             case(10.0, inset, w - 10.0, h - inset);
@@ -1741,6 +1796,7 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
                 | K::Dac4
                 | K::Counter4
                 | K::Block { .. }
+                | K::Custom { .. }
         ) || (matches!(p.kind, K::Resistor | K::Capacitor | K::Inductor | K::Diode | K::Led | K::Zener | K::Switch | K::Ammeter)
             && size[0] > size[1]);
         if above {

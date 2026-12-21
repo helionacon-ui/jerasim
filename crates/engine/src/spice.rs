@@ -533,6 +533,13 @@ fn parse_with(text: &str, set: Option<(&str, f64)>) -> Result<Parsed, String> {
     Ok(out)
 }
 
+/// A subcircuit on its own, as a list: its text and one use of it on nodes called jsp0, jsp1…
+/// (the pins, in order), so that whoever takes it can tell pins from inner nodes.
+pub fn expand(text: &str, name: &str, pins: usize) -> Result<Parsed, String> {
+    let nodes: Vec<String> = (0..pins).map(|k| format!("jsp{k}")).collect();
+    parse(&format!("{text}\nXjs {} {name}\n", nodes.join(" ")))
+}
+
 /// Parses and runs a list of connections; plots every node (the first eight). With a `.step`
 /// line it runs once for each value of the parameter, with all the results together.
 pub fn run(text: &str) -> Result<Output, String> {

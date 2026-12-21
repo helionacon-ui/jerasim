@@ -74,6 +74,10 @@ pub enum PartKind {
         ins: u8,
         outs: u8,
     },
+    /// A part of the user's library: a subcircuit written as text, with this many pins.
+    Custom {
+        pins: u8,
+    },
 }
 
 /// A pin of a part: where it is on the part (in sheet units, before turning it) and the way a
@@ -192,6 +196,7 @@ impl PartKind {
             PartKind::Dac4 => "Conversor D/A de 4 bits",
             PartKind::Text => "Texto",
             PartKind::Block { .. } => "Bloque digital",
+            PartKind::Custom { .. } => "Elemento de mi biblioteca",
         }
     }
 
@@ -223,7 +228,7 @@ impl PartKind {
             PartKind::Wattmeter => "W",
             PartKind::Cccs => "F",
             PartKind::Text => "Texto ",
-            PartKind::Block { .. } => "X",
+            PartKind::Block { .. } | PartKind::Custom { .. } => "X",
             PartKind::Ccvs => "H",
             _ => "U",
         }
@@ -260,7 +265,7 @@ impl PartKind {
             | PartKind::Block { .. }
             | PartKind::Counter4 => &[("Tensión del 1 (V)", "5")],
             PartKind::Adc4 | PartKind::Dac4 => &[("Fondo de escala (V)", "5")],
-            PartKind::Text => &[],
+            PartKind::Text | PartKind::Custom { .. } => &[],
             PartKind::Multimeter => &[("Modo (1 V continua, 2 V alterna, 3 A continua, 4 A alterna, 5 ohmios)", "1")],
             PartKind::Scope => &[
                 ("Tiempo por división (s, 0 = automático)", "0"),
@@ -330,6 +335,7 @@ impl PartKind {
             PartKind::Adc4 | PartKind::Dac4 => [80.0, 130.0],
             PartKind::Text => [120.0, 20.0],
             PartKind::Block { ins, outs } => [100.0, (ins.max(outs).min(8) as f32 * 20.0 + 20.0).max(60.0)],
+            PartKind::Custom { pins } => [100.0, (pins.min(16).div_ceil(2) as f32 * 20.0 + 20.0).max(60.0)],
             PartKind::Counter4 => [80.0, 130.0],
             PartKind::Timer555 => [100.0, 120.0],
         }
@@ -374,6 +380,23 @@ impl PartKind {
                 vec![p("D0", 0.0, 20.0, 1), p("D1", 0.0, 50.0, 1), p("D2", 0.0, 80.0, 1), p("D3", 0.0, 110.0, 1), p("SAL", 80.0, 20.0, 0)]
             }
             PartKind::Text => Vec::new(),
+            PartKind::Custom { pins } => {
+                // The first half down the left side, the rest down the right.
+                const NAMES: [&str; 16] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"];
+                let n = pins.min(16) as usize;
+                let left = n.div_ceil(2);
+                (0..n)
+                    .map(
+                        |k| {
+                            if k < left {
+                                p(NAMES[k], 0.0, 20.0 + 20.0 * k as f32, 1)
+                            } else {
+                                p(NAMES[k], 100.0, 20.0 + 20.0 * (k - left) as f32, 0)
+                            }
+                        },
+                    )
+                    .collect()
+            }
             PartKind::Block { ins, outs } => {
                 const INS: [&str; 8] = ["E0", "E1", "E2", "E3", "E4", "E5", "E6", "E7"];
                 const OUTS: [&str; 8] = ["S0", "S1", "S2", "S3", "S4", "S5", "S6", "S7"];
@@ -420,6 +443,10 @@ pub struct Part {
     /// A digital block: the circuit it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub: Option<Box<crate::circuit::Circuit>>,
+    /// A part of the user's library: its subcircuit, as text. The part carries it, so that the
+    /// project opens anywhere.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
     /// Drawn as in a mirror (left for right), before turning it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flip: bool,
@@ -434,6 +461,12 @@ impl Part {
             if let Some(name) = name {
                 return name.0.clone();
             }
+        }
+        if let PartKind::Custom { .. } = self.kind
+            && let Some(part) = crate::userlib::UserLib::parse(&self.text).parts.first()
+            && let Some(name) = part.pins.get(pin)
+        {
+            return name.clone();
         }
         self.kind.pins().get(pin).map(|p| p.name.to_string()).unwrap_or_default()
     }
@@ -634,9 +667,19 @@ impl Schematic {
             params: kind.params().iter().map(|p| p.1.to_string()).collect(),
             model: String::new(),
             sub: None,
+            text: String::new(),
             flip: false,
         });
         self.next_id
+    }
+    /// Adds a part of the user's library to this sheet.
+    pub fn add_custom(&mut self, part: &crate::userlib::UserPart, pos: [f32; 2]) -> u32 {
+        let id = self.add(PartKind::Custom { pins: part.pins.len().min(16) as u8 }, pos);
+        if let Some(p) = self.part_mut(id) {
+            p.text = part.text.clone();
+            p.model = part.name.clone();
+        }
+        id
     }
     /// Adds a digital block of the project as a part of this sheet.
     pub fn add_block(&mut self, block: &crate::circuit::Block, pos: [f32; 2]) -> u32 {
@@ -953,6 +996,31 @@ impl Schematic {
                     net.elems.push((format!("{}.ra", p.label), Elem::R { a: n(0), b: n(6), r: 5e3 }));
                     net.elems.push((format!("{}.rb", p.label), Elem::R { a: n(6), b: n(1), r: 10e3 }));
                     Elem::Logic { kind: Logic::Timer, ins: [n(2), n(3), n(6), n(1), n(0), 0, 0, 0], outs: [n(5), n(4), 0, 0, 0, 0, 0, 0], vh: 0.0 }
+                }
+                PartKind::Custom { pins } => {
+                    // Its subcircuit is read on its own and then put in: its pins on the nodes
+                    // of the sheet, and its inner nodes as new ones.
+                    let inner = crate::spice::expand(&p.text, &p.model, pins as usize).map_err(|e| format!("{} ({}): {e}", p.label, p.model))?;
+                    let base = net.nodes;
+                    let outer: Vec<usize> = (0..pins).map(&n).collect();
+                    let place = |node: usize| -> usize {
+                        match inner.nodes.get(node).and_then(|name| name.strip_prefix("jsp")).and_then(|k| k.parse::<usize>().ok()) {
+                            Some(k) => outer.get(k).copied().unwrap_or(0),
+                            None if node == 0 => 0,
+                            None => base + node,
+                        }
+                    };
+                    net.nodes += inner.nodes.len();
+                    node_names.resize(net.nodes, String::new());
+                    let first = net.elems.len();
+                    for (name, mut e) in inner.net.elems {
+                        e.map_nodes(&place);
+                        if let Elem::F { ctrl, .. } | Elem::H { ctrl, .. } = &mut e {
+                            *ctrl += first;
+                        }
+                        net.elems.push((format!("{}.{}", p.label, name.to_lowercase()), e));
+                    }
+                    continue;
                 }
                 PartKind::Block { ins, outs } => {
                     let Some(sub) = &p.sub else { return Err(format!("{}: al bloque le falta su circuito", p.label)) };

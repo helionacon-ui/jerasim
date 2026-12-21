@@ -1625,3 +1625,44 @@ fn a_part_in_a_mirror_has_its_pins_on_the_other_side() {
     s.part_mut(d).unwrap().flip = false;
     assert!(!serde_json::to_string(&s).unwrap().contains("flip"));
 }
+
+#[test]
+fn the_users_library_gives_models_and_parts_of_their_own() {
+    use jerasim_engine::schematic::{PartKind as K, Schematic};
+    use jerasim_engine::userlib::UserLib;
+    let text = "* mi biblioteca\n.model MiZener D(IS=1e-14 N=1\n+ BV=3.3)\n.subckt RECORTE ent sal masa\nR1 ent sal 1k\nD1 masa sal MiZener\n.ends\n.model BC999 NPN(BF=420 IS=2e-14)\n";
+    let mut lib = UserLib::parse(text);
+    assert_eq!((lib.models.len(), lib.parts.len()), (2, 1));
+    assert_eq!(lib.model("mizener").unwrap().get("bv"), Some(3.3));
+    assert_eq!(lib.parts[0].pins, vec!["ent", "sal", "masa"]);
+    // Written and read again it is the same library; a name that comes again replaces the old one.
+    assert_eq!(UserLib::parse(&lib.text()), lib);
+    assert_eq!(lib.merge(UserLib::parse(".model BC999 NPN(BF=100)")), (1, 0));
+    assert_eq!((lib.models.len(), lib.model("BC999").unwrap().get("bf")), (2, Some(100.0)));
+
+    // The part on a sheet: 10 V through its 1k into its 3.3 V Zener leaves 3.3 V at «sal».
+    let mut s = Schematic::default();
+    let (v, g, x, pr) = (
+        s.add(K::Vdc, [0.0, 0.0]),
+        s.add(K::Ground, [0.0, 0.0]),
+        s.add_custom(&lib.standalone(&lib.parts[0]), [0.0, 0.0]),
+        s.add(K::Probe, [0.0, 0.0]),
+    );
+    s.part_mut(v).unwrap().params = vec!["10".into()];
+    s.part_mut(pr).unwrap().label = "sal".into();
+    assert_eq!((0..3).map(|k| s.part(x).unwrap().pin_name(k)).collect::<Vec<_>>(), vec!["ent", "sal", "masa"]);
+    for (a, b) in [((v, 0), (x, 0)), ((v, 1), (g, 0)), ((x, 2), (g, 0)), ((x, 1), (pr, 0))] {
+        s.connect(a, b);
+    }
+    let Output::Op { lines, .. } = s.run().unwrap() else { panic!() };
+    let out = parse_value(&lines.iter().find(|l| l.0 == "V(sal)").unwrap().1.replace(' ', "")).unwrap();
+    assert!((out - 3.3).abs() < 0.1, "{out}");
+    // Two of them on the same sheet keep their inner parts apart, and the project is whole
+    // after saving: the part carries its text.
+    let y = s.add_custom(&lib.standalone(&lib.parts[0]), [0.0, 0.0]);
+    for (a, b) in [((v, 0), (y, 0)), ((y, 2), (g, 0))] {
+        s.connect(a, b);
+    }
+    assert!(s.run().is_ok());
+    assert_eq!(serde_json::from_str::<Schematic>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
+}

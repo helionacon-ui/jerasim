@@ -25,6 +25,8 @@ abren los mismos archivos.
 - **Instrumentos** como aparatos: generador de funciones, multímetro (V, A y ohmios, continua y
   alterna), osciloscopio de dos canales con disparo, modo XY y modo en vivo, analizador de Bode y vatímetro
   con factor de potencia.
+- **Biblioteca propia**: modelos y elementos tuyos (`.model` y `.subckt`), escritos, traídos de un
+  archivo `.lib` o guardados desde una pieza; valen para todos los proyectos.
 - **Trifásica**: fuente de tres fases y neutro, con ejemplos de estrella equilibrada y de potencia.
 - **Motor**: operacional real (offset, polarización, slew rate), temperatura, capacidades internas de diodos y transistores, fuentes controladas por
   corriente y análisis paramétrico (varias curvas, una por valor).

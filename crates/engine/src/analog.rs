@@ -191,6 +191,56 @@ pub enum Elem {
     },
 }
 
+impl Elem {
+    /// Renames its nodes, to put a circuit read on its own inside another one.
+    pub fn map_nodes(&mut self, f: &dyn Fn(usize) -> usize) {
+        match self {
+            Elem::R { a, b, .. } | Elem::C { a, b, .. } | Elem::L { a, b, .. } => {
+                *a = f(*a);
+                *b = f(*b);
+            }
+            Elem::V { p, n, .. } | Elem::I { p, n, .. } | Elem::F { p, n, .. } | Elem::H { p, n, .. } => {
+                *p = f(*p);
+                *n = f(*n);
+            }
+            Elem::D { a, k, .. } => {
+                *a = f(*a);
+                *k = f(*k);
+            }
+            Elem::Bjt { c, b, e, .. } => {
+                *c = f(*c);
+                *b = f(*b);
+                *e = f(*e);
+            }
+            Elem::Mos { d, g, s, .. } => {
+                *d = f(*d);
+                *g = f(*g);
+                *s = f(*s);
+            }
+            Elem::OpAmp { p, n, out, .. } => {
+                *p = f(*p);
+                *n = f(*n);
+                *out = f(*out);
+            }
+            Elem::E { p, n, cp, cn, .. } | Elem::G { p, n, cp, cn, .. } | Elem::Gt { p, n, cp, cn, .. } => {
+                *p = f(*p);
+                *n = f(*n);
+                *cp = f(*cp);
+                *cn = f(*cn);
+            }
+            Elem::Xfmr { p1, n1, p2, n2, .. } => {
+                *p1 = f(*p1);
+                *n1 = f(*n1);
+                *p2 = f(*p2);
+                *n2 = f(*n2);
+            }
+            Elem::Logic { ins, outs, .. } => {
+                ins.iter_mut().chain(outs.iter_mut()).for_each(|n| *n = f(*n));
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Logic {
     Not,

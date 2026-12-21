@@ -11,6 +11,7 @@ pub mod library;
 pub mod logic;
 pub mod schematic;
 pub mod spice;
+pub mod userlib;
 
 use serde::{Deserialize, Serialize};
 

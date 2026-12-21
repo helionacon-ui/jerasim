@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 1.7 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 1.8 · digital y analógica")
 
 
 def page(c, doc):
@@ -350,6 +350,16 @@ table([["Tipo", "Modelos"],
        ["MOSFET", "2N7000, BS170, IRF540 (canal N); BS250, IRF9540 (canal P)"],
        ["Operacionales", "Ideal, LM741, TL081, LM358, NE5532"]], [0.2, 0.8])
 P("Son valores aproximados de hoja de datos para los modelos sencillos de la app: sirven para ejercicios de clase, no sustituyen al modelo del fabricante. En la lista de conexiones se usan por su nombre: <b>Q1 c b e 2N2222</b>, <b>D1 a k 1N4148</b>, <b>X1 ent+ ent− sal TL081</b>.", note)
+H2("Mi biblioteca: modelos y elementos propios")
+pic("an_biblioteca", "La biblioteca con un modelo de Zener y un elemento «PASOBAJO», ya puesto en la hoja como una caja con sus tres terminales.", 0.9)
+P("Además de la biblioteca que trae la app, tienes la tuya. Se guarda en el dispositivo y vale para todos los proyectos. Está arriba de la lista de componentes, en <b>Mi biblioteca</b>.")
+steps(["<b>Traer una biblioteca</b>: abre un archivo .lib, .sub o .mod (con «Abrir», «Abrir con JeraSim» o desde Descargas). Sus modelos y sus subcircuitos se añaden a tu biblioteca.",
+       "<b>Escribirla</b>: pulsa <b>Editar…</b>. Un modelo es una línea <font face='Courier'>.model NOMBRE TIPO(parámetros)</font>; un elemento es un bloque de <font face='Courier'>.subckt NOMBRE terminales</font> a <font face='Courier'>.ends</font>, con las mismas líneas que una lista de conexiones. «Añadir un ejemplo» escribe uno de cada para copiar.",
+       "<b>Guardar una pieza como modelo</b>: selecciona un diodo, un transistor o un operacional, ajusta sus valores y, en el menú <b>Modelo</b>, pulsa «Guardar esta pieza en mi biblioteca».",
+       "<b>Usar un modelo tuyo</b>: en el menú Modelo de una pieza, los tuyos salen los primeros.",
+       "<b>Usar un elemento tuyo</b>: tócalo en «Mi biblioteca». Aparece como una caja con los nombres de sus terminales (la primera mitad a la izquierda, el resto a la derecha) y se cablea como cualquier pieza.",
+       "<b>Exportar</b> (en la ventana de la biblioteca) la guarda como archivo .lib."])
+P("Cada elemento que pones en la hoja lleva su texto dentro, así que el proyecto se abre en cualquier dispositivo aunque no tenga tu biblioteca; por lo mismo, cambiar después la biblioteca no cambia los que ya están puestos. Un elemento puede usar tus modelos y otros elementos de su mismo archivo. Admite hasta 16 terminales.", note)
 H2("Los cuatro análisis")
 table([["Análisis", "Qué calcula", "Qué se ve"],
        ["Punto de trabajo", "Tensiones y corrientes en continua (condensadores abiertos, bobinas en corto).", "La lista de tensiones y corrientes, y el valor junto a cada sonda."],
@@ -434,6 +444,7 @@ H1("9. Lo que todavía no hace")
 P("Para que no haya sorpresas, esto es lo que <b>no</b> hace esta versión:")
 for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, y solo con los símbolos básicos (sin operacionales ni símbolos propios). El conversor está probado con archivos escritos a mano siguiendo el formato, no con una colección de esquemas reales: si uno falla, dímelo. No abre archivos de Multisim (.ms14).",
           "Los modelos son los sencillos de clase: diodo exponencial con ruptura, bipolar de Ebers-Moll, MOSFET cuadrático y operacional con ganancia, saturación y un polo. De un .model de fabricante solo se usan los parámetros que esos modelos tienen; capacidades internas, tiempos de conmutación y temperatura se ignoran. Un .subckt funciona si por dentro usa las piezas admitidas.",
+          "Un elemento de tu biblioteca se dibuja como una caja con sus terminales: no se le puede dibujar un símbolo propio. Una biblioteca de fabricante solo sirve si sus subcircuitos usan las piezas y los parámetros que la app admite.",
           "Las capacidades internas son de valor fijo (no cambian con la tensión) y no hay tiempos de almacenamiento ni efectos de segunda orden. No hay líneas de transmisión ni análisis de ruido. De .step solo se admite la forma «param NOMBRE list …»; en las expresiones entre llaves no hay funciones (sqrt, exp…).",
           "La mezcla de digital y analógico se hace con las piezas de «Digital (mixto)» de la hoja analógica. Un circuito de la pestaña Circuito se lleva a la hoja analógica guardándolo como bloque (hasta 8 entradas y 8 salidas de un bit; los buses no pasan); al revés no se puede. Las piezas digitales mixtas no tienen retardos ni corrientes de fabricante, y no existen en las listas de conexiones.",
           "Los buses van de 2 a 16 bits. Retocar un bloque crea una versión nueva: los que ya están puestos no cambian, y no se pasan de un proyecto a otro.",
