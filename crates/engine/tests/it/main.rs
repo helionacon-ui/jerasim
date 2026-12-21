@@ -1606,3 +1606,22 @@ fn three_phases_are_a_third_of_a_turn_apart() {
     let Output::Op { lines, .. } = one.run().unwrap() else { panic!() };
     assert_eq!(lines[0].1, "2 V");
 }
+
+#[test]
+fn a_part_in_a_mirror_has_its_pins_on_the_other_side() {
+    use jerasim_engine::schematic::{PartKind as K, Schematic};
+    let mut s = Schematic::default();
+    let d = s.add(K::Diode, [0.0, 0.0]);
+    let pins = K::Diode.pins();
+    // As drawn: anode on the left, pointing left. In the mirror: on the right, pointing right.
+    assert_eq!((s.part(d).unwrap().turned(pins[0].at), s.part(d).unwrap().turned_dir(pins[0].dir)), ([0.0, 10.0], 1));
+    s.part_mut(d).unwrap().flip = true;
+    assert_eq!((s.part(d).unwrap().turned(pins[0].at), s.part(d).unwrap().turned_dir(pins[0].dir)), ([60.0, 10.0], 0));
+    // Turned a quarter after the mirror, the anode ends at the bottom, pointing down.
+    s.part_mut(d).unwrap().rot = 1;
+    assert_eq!((s.part(d).unwrap().turned(pins[0].at), s.part(d).unwrap().turned_dir(pins[0].dir)), ([10.0, 60.0], 2));
+    // And it is saved only when it is set, so older files stay as they were.
+    assert!(serde_json::to_string(&s).unwrap().contains("\"flip\":true"));
+    s.part_mut(d).unwrap().flip = false;
+    assert!(!serde_json::to_string(&s).unwrap().contains("flip"));
+}
