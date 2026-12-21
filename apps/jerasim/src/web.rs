@@ -26,7 +26,15 @@ fn main() {
                 web_options,
                 Box::new(|cc| {
                     let platform = Box::new(web::WebPlatform::new(cc.egui_ctx.clone()));
-                    let app = jerasim::App::new(cc, platform, std::path::PathBuf::from("jerasim"));
+                    let mut app = jerasim::App::new(cc, platform, std::path::PathBuf::from("jerasim"));
+                    // A link from the guides names the example to open: ?ejemplo=Divisor de tensión
+                    let query = web_sys::window().and_then(|w| w.location().search().ok()).unwrap_or_default();
+                    for pair in query.trim_start_matches('?').split('&') {
+                        if let Some(value) = pair.strip_prefix("ejemplo=") {
+                            let name = js_sys::decode_uri_component(&value.replace('+', " ")).map(String::from).unwrap_or_default();
+                            app.open_example(&name);
+                        }
+                    }
                     Ok(Box::new(app))
                 }),
             )

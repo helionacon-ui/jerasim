@@ -285,6 +285,29 @@ impl App {
     }
 
     /// Puts a project on screen (opened, an example, or a new one).
+    /// Opens one of the examples by its name (or the start of it), as a link from the guides
+    /// asks: «…/jerasim/?ejemplo=Temporizador 555 astable». False when there is none like it.
+    pub fn open_example(&mut self, name: &str) -> bool {
+        let wanted = name.trim().to_lowercase();
+        if wanted.is_empty() {
+            return false;
+        }
+        let all = jerasim_engine::examples();
+        let found =
+            all.iter().find(|e| e.1.name.to_lowercase() == wanted).or_else(|| all.iter().find(|e| e.1.name.to_lowercase().starts_with(&wanted)));
+        match found {
+            Some((_, p)) => {
+                self.load(p.clone(), String::new());
+                self.say(format!("Ejemplo: {}", p.name), false);
+                true
+            }
+            None => {
+                self.say(format!("No hay ningún ejemplo llamado «{}»", name.trim()), true);
+                false
+            }
+        }
+    }
+
     fn load(&mut self, project: Project, file_name: String) {
         self.tab = project.tool.into();
         self.clean = project.clone();

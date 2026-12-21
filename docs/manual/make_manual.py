@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 1.3 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 1.4 · digital y analógica")
 
 
 def page(c, doc):
@@ -399,6 +399,7 @@ for _subject, _repo in _subjects:
     H2(_subject)
     P(f'Guía: <font color="#1f4fd1">https://helionacon-ui.github.io/{_repo}/</font> · repositorio: <font color="#1f4fd1">https://github.com/helionacon-ui/{_repo}</font>', small)
     table([["Tema", "Ejemplo"]] + [[t, n] for n, sub, r, pg, t in _rows if sub == _subject], [0.5, 0.5])
+P("<b>Desde los Apuntes.</b> Un enlace a la versión web con el nombre del ejemplo lo abre ya cargado: <font face=\"Courier\">https://helionacon-ui.github.io/jerasim/?ejemplo=Temporizador 555 astable</font> (vale con el principio del nombre). La carpeta docs/guias del repositorio tiene, para cada tema de los Apuntes, un recuadro «Pruébalo en JeraSim» listo para pegar con los enlaces a sus ejemplos.", note)
 P("En el diálogo el nombre completo de cada ejemplo dice además qué enseña (por ejemplo «Amplificador no inversor (ganancia 11)»).", small)
 
 H1("8. Lo que todavía no hace")

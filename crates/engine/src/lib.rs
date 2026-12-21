@@ -444,6 +444,50 @@ pub struct Guide {
     pub url: String,
 }
 
+/// Where the web version of the app lives: a link to it with `?ejemplo=NAME` opens that example.
+pub const WEB_APP: &str = "https://helionacon-ui.github.io/jerasim/";
+
+/// The link that opens an example in the web version.
+pub fn example_link(name: &str) -> String {
+    let mut out = format!("{WEB_APP}?ejemplo=");
+    for b in name.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// For each page of the guides that has examples: where it goes (repository/page) and the box
+/// to paste at the end of that page, «Pruébalo en JeraSim», with a link to each example.
+pub fn guide_boxes() -> Vec<(String, String)> {
+    let mut pages: Vec<(String, String, Vec<String>)> = Vec::new();
+    for (_, p) in examples() {
+        let Some(g) = GUIDES.iter().find(|g| p.name.starts_with(g.0)) else { continue };
+        let key = format!("{}/{}", g.2, g.3);
+        match pages.iter_mut().find(|x| x.0 == key) {
+            Some(page) => page.2.push(p.name.clone()),
+            None => pages.push((key, g.4.to_string(), vec![p.name.clone()])),
+        }
+    }
+    pages.sort();
+    pages
+        .into_iter()
+        .map(|(key, topic, names)| {
+            let mut html = format!(
+                "<!-- JeraSim: ejemplos de «{topic}». Pegar al final del tema. -->\n<aside class=\"jerasim\" style=\"margin:2em 0;padding:1em 1.2em;border:2px solid #1f4fd1;border-radius:10px\">\n  <h3 style=\"margin:0 0 .5em;color:#1f4fd1\">Pruébalo en JeraSim</h3>\n  <p style=\"margin:0 0 .5em\">Estos circuitos del tema se abren ya montados en el simulador (pide la contraseña de los Apuntes):</p>\n  <ul style=\"margin:0\">\n"
+            );
+            for name in names {
+                let shown = name.replace('&', "&amp;").replace('<', "&lt;");
+                html.push_str(&format!("    <li><a href=\"{}\">{shown}</a></li>\n", example_link(&name)));
+            }
+            html.push_str("  </ul>\n</aside>\n");
+            (key, html)
+        })
+        .collect()
+}
+
 /// For each example (by the start of its name): subject, repository of its guide, page, topic.
 const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
     ("Divisor de tensión", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-02.html", "T2 Circuitos de corriente continua"),

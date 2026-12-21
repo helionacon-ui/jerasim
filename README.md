@@ -35,6 +35,8 @@ abren los mismos archivos.
 - **Ejemplos por asignatura** (54): siguen los temas de los Apuntes de Análisis de circuitos,
   Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación
   electrónica, Electrónica digital y Regulación automática, con enlace a la guía de cada tema.
+  Y al revés: `…/jerasim/?ejemplo=NOMBRE` abre un ejemplo en la versión web, y `docs/guias` tiene
+  el recuadro «Pruébalo en JeraSim» de cada tema, listo para pegar en los Apuntes.
 - **Para estudiar**: pasos del cálculo del método de nudos, notas de texto en la hoja, y exportar
   la pantalla como imagen (PNG) y las curvas como datos (CSV).
 - **Edición**: deshacer/rehacer, selección múltiple (tocando o con recuadro), mover en grupo,

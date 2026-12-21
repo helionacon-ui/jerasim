@@ -1432,3 +1432,22 @@ fn the_timer_as_a_one_shot_gives_a_pulse_of_ln3_times_rc() {
     let (_, vc) = trace(&out, "V(vc)");
     assert!(vc.iter().fold(0.0f64, |m, v| m.max(*v)) < 10.0 / 3.0 + 0.05);
 }
+
+#[test]
+fn the_boxes_for_the_guides_are_up_to_date() {
+    // docs/guias holds, for each page of the guides, the box that links to its examples. Run
+    // `cargo run -p jerasim-engine --example recuadros` after adding or renaming an example.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guias");
+    let boxes = jerasim_engine::guide_boxes();
+    assert!(boxes.len() >= 20);
+    for (page, html) in &boxes {
+        let saved = std::fs::read_to_string(root.join(page)).unwrap_or_default();
+        assert_eq!(&saved, html, "docs/guias/{page} is out of date");
+    }
+    // Every example is in one box, and its link names it in a way a browser sends whole.
+    let all: String = boxes.iter().map(|b| b.1.as_str()).collect();
+    for (_, p) in examples() {
+        assert!(all.contains(&jerasim_engine::example_link(&p.name)), "{}", p.name);
+    }
+    assert_eq!(jerasim_engine::example_link("Filtro RC: paso bajo"), "https://helionacon-ui.github.io/jerasim/?ejemplo=Filtro%20RC%3A%20paso%20bajo");
+}
