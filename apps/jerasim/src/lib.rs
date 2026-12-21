@@ -115,9 +115,20 @@ enum Dialog {
     Open,
     SaveAs,
     Examples,
+    Exercises,
     Help,
     /// There are changes not saved; this is what was asked for.
     Unsaved(Box<(Project, String)>),
+}
+
+/// An exercise being worked on: which, with which values, and what has been answered.
+struct Practice {
+    index: usize,
+    seed: u32,
+    given: Vec<String>,
+    marks: Vec<Option<bool>>,
+    checked: bool,
+    solution: Option<Result<Vec<f64>, String>>,
 }
 
 pub struct App {
@@ -148,6 +159,7 @@ pub struct App {
     /// A picture of the screen that was asked for, when it arrives.
     shot: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>>,
     exports: u32,
+    practice: Option<Practice>,
 }
 
 fn insets(rect: [i32; 4], screen_px: [f32; 2], ppp: f32) -> [f32; 4] {
@@ -206,6 +218,7 @@ impl App {
             touch: cfg!(target_os = "android"),
             shot: Default::default(),
             exports: 0,
+            practice: None,
         };
         app.startup_env();
         app.seen = app.project.clone();
@@ -229,6 +242,9 @@ impl App {
             && let Some((_, p)) = jerasim_engine::examples().into_iter().find(|e| e.1.name.contains(&name))
         {
             self.load(p, String::new());
+        }
+        if let Some(index) = var("JERASIM_EXERCISE").and_then(|v| v.parse().ok()) {
+            self.start_practice(index, 7);
         }
         match var("JERASIM_TAB").as_deref() {
             Some("circuito") => self.tab = Tab::Circuit,
@@ -323,6 +339,108 @@ impl App {
     }
 
     /// The same, asking first when there are changes that were not saved.
+    /// Starts an exercise: its circuit with the values `seed` picks, and nothing answered yet.
+    fn start_practice(&mut self, index: usize, seed: u32) {
+        let Some(ex) = jerasim_engine::exercise::EXERCISES.get(index) else { return };
+        let Some(project) = ex.project(seed) else { return };
+        self.practice = Some(Practice {
+            index,
+            seed,
+            given: vec![String::new(); ex.questions.len()],
+            marks: vec![None; ex.questions.len()],
+            checked: false,
+            solution: None,
+        });
+        self.load_asking(project, String::new());
+    }
+
+    /// The window of the exercise in hand: its statement, a box for each answer and the marks.
+    fn practice_window(&mut self, ctx: &egui::Context, pal: &Palette) {
+        let Some(practice) = &mut self.practice else { return };
+        let Some(ex) = jerasim_engine::exercise::EXERCISES.get(practice.index) else { return };
+        // Only while its circuit is the one on the sheet.
+        if self.project.name != format!("Ejercicio: {}", ex.name) || self.dialog.is_some() {
+            return;
+        }
+        let (mut open, mut again) = (true, false);
+        egui::Window::new(format!("Ejercicio: {}", ex.name))
+            .id(egui::Id::unique("practice"))
+            .open(&mut open)
+            .collapsible(true)
+            .default_width(360.0)
+            .default_pos(ctx.content_rect().right_top() + Vec2::new(-400.0, 120.0))
+            .show(ctx, |ui| {
+                ui.label(ex.statement);
+                ui.label(
+                    RichText::new("Los valores están en el esquema. Escribe los resultados como en una pieza: 4.7k, 2.5m, 330u…")
+                        .color(pal.dim)
+                        .small(),
+                );
+                ui.add_space(4.0);
+                for (k, question) in ex.questions.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::TextEdit::singleline(&mut practice.given[k]).hint_text("resultado").desired_width(80.0)).changed() {
+                            practice.marks[k] = None;
+                        }
+                        ui.label(format!("{} ({})", question.text, question.unit));
+                        match (practice.checked, practice.marks[k]) {
+                            (true, Some(true)) => ui.colored_label(pal.ok, "Bien"),
+                            (true, Some(false)) => ui.colored_label(pal.error, "Revisa"),
+                            (true, None) if !practice.given[k].trim().is_empty() => ui.colored_label(pal.error, "No es un número"),
+                            _ => ui.label(""),
+                        };
+                    });
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Comprobar").clicked() {
+                        match ex.answers(&self.project) {
+                            Ok(right) => {
+                                for (k, question) in ex.questions.iter().enumerate() {
+                                    practice.marks[k] = jerasim_engine::exercise::check(&practice.given[k], right[k], question.tolerance);
+                                }
+                                practice.checked = true;
+                            }
+                            Err(e) => practice.solution = Some(Err(e)),
+                        }
+                    }
+                    if ui.button("Ver solución").clicked() {
+                        practice.solution = Some(ex.answers(&self.project));
+                    }
+                    again = ui.button("Otros valores").on_hover_text("El mismo ejercicio con otros números").clicked();
+                });
+                if practice.checked && practice.marks.iter().all(|m| *m == Some(true)) {
+                    ui.colored_label(pal.ok, "Todo bien. Pulsa «Otros valores» para otro igual con números distintos.");
+                }
+                match &practice.solution {
+                    Some(Ok(right)) => {
+                        ui.separator();
+                        for (question, v) in ex.questions.iter().zip(right) {
+                            ui.label(
+                                RichText::new(format!("{} = {}", question.text, jerasim_engine::analog::format_value(*v, question.unit))).monospace(),
+                            );
+                        }
+                        ui.label(
+                            RichText::new("En la pestaña Analógico, «Simular» en Punto de trabajo y «Pasos del cálculo» enseñan cómo sale.")
+                                .color(pal.dim)
+                                .small(),
+                        );
+                    }
+                    Some(Err(e)) => {
+                        ui.colored_label(pal.error, format!("No se puede corregir: {e}."));
+                    }
+                    None => {}
+                }
+            });
+        if again {
+            let (index, seed) = (practice.index, practice.seed.wrapping_add(1));
+            // Another try of the same exercise replaces this one without asking.
+            self.clean = self.project.clone();
+            self.start_practice(index, seed);
+        } else if !open {
+            self.practice = None;
+        }
+    }
+
     fn load_asking(&mut self, project: Project, file_name: String) {
         if self.dirty() {
             self.dialog = Some(Dialog::Unsaved(Box::new((project, file_name))));
@@ -447,7 +565,7 @@ impl App {
             ui.separator();
             let narrow = ui.ctx().content_rect().width() < 700.0;
             let mut act = None;
-            let items = ["Nuevo", "Abrir", "Guardar", "Guardar como", "Ejemplos", "Exportar imagen"];
+            let items = ["Nuevo", "Abrir", "Guardar", "Guardar como", "Ejemplos", "Ejercicios", "Exportar imagen"];
             if narrow {
                 ui.menu_button("Archivo", |ui| {
                     for (k, name) in items.iter().enumerate() {
@@ -473,7 +591,8 @@ impl App {
                     self.dialog = Some(Dialog::SaveAs);
                 }
                 Some(4) => self.dialog = Some(Dialog::Examples),
-                Some(5) => {
+                Some(5) => self.dialog = Some(Dialog::Exercises),
+                Some(6) => {
                     // The next frame, as it is painted, comes back as a picture.
                     let (slot, ctx) = (self.shot.clone(), ui.ctx().clone());
                     ui.ctx().request_screenshot(move |image| {
@@ -769,6 +888,30 @@ impl App {
                     }
                 });
             }
+            Dialog::Exercises => {
+                centre(egui::Window::new("Ejercicios")).open(&mut open).show(ctx, |ui| {
+                    ui.set_width(ui.available_width().min(520.0));
+                    ui.label(
+                        RichText::new("Cada ejercicio sale con valores distintos cada vez. Calcula, escribe tus resultados y la app los corrige.")
+                            .color(pal.dim)
+                            .small(),
+                    );
+                    egui::ScrollArea::vertical().max_height(440.0).show(ui, |ui| {
+                        let mut last = "";
+                        for (index, ex) in jerasim_engine::exercise::EXERCISES.iter().enumerate() {
+                            if ex.subject != last {
+                                ui.add_space(8.0);
+                                ui.label(RichText::new(ex.subject).strong().size(17.0).color(pal.accent));
+                                last = ex.subject;
+                            }
+                            if ui.button(ex.name).clicked() {
+                                self.start_practice(index, ctx.input(|i| i.time * 1000.0) as u32);
+                                keep = matches!(self.dialog, Some(Dialog::Unsaved(_)));
+                            }
+                        }
+                    });
+                });
+            }
             Dialog::Help => {
                 centre(egui::Window::new("Ayuda")).open(&mut open).show(ctx, |ui| {
                     ui.set_width(ui.available_width().min(460.0));
@@ -853,6 +996,10 @@ const HELP: &[(&str, &str)] = &[
     (
         "Digital en el analógico",
         "En la hoja analógica, la familia «Digital (mixto)» tiene puertas, un inversor con histéresis, un biestable D, un contador de 4 bits y el temporizador 555. Leen tensiones: una entrada vale 1 por encima de la mitad de la «Tensión del 1», y la salida da 0 V o esa tensión. Se cablean con resistencias y condensadores como cualquier pieza; mira los ejemplos del 555 y del contador con la escalera R-2R. Un circuito guardado como bloque en la pestaña Circuito aparece aquí en «Mis bloques digitales» y se usa como una pieza más (hasta 8 entradas y 8 salidas).",
+    ),
+    (
+        "Ejercicios",
+        "«Ejercicios» abre un problema con valores distintos cada vez. Calcula a mano, escribe cada resultado (4.7k, 2.5m…) y pulsa «Comprobar»: la app marca cada respuesta. «Ver solución» enseña los resultados y «Otros valores» te pone el mismo problema con números nuevos.",
     ),
     (
         "Estudiar y entregar",
@@ -961,6 +1108,7 @@ impl eframe::App for App {
                 self.circuit.reset();
             }
         }
+        self.practice_window(&ctx, &pal);
         self.dialogs(&ctx, &pal);
         self.track_changes(&ctx);
         // The message of the moment, at the bottom for a few seconds.

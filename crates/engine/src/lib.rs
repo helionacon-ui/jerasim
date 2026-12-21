@@ -5,6 +5,7 @@
 pub mod analog;
 pub mod asc;
 pub mod circuit;
+pub mod exercise;
 pub mod fsm;
 pub mod library;
 pub mod logic;

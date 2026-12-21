@@ -1191,10 +1191,8 @@ fn settled<'a>(x: &'a [f64], y: &'a [f64]) -> (&'a [f64], &'a [f64]) {
 }
 
 impl Schematic {
-    /// The Thévenin and Norton equivalents seen between two nodes of the circuit as it is (in
-    /// DC): the open-circuit voltage, the resistance found by pushing 1 mA in, and their ratio.
-    /// `between` are two pins: (part, pin).
-    pub fn thevenin(&self, plus: (u32, u8), minus: (u32, u8)) -> Result<Vec<String>, String> {
+    /// The Thévenin voltage and resistance seen between two pins, in DC.
+    pub fn thevenin_values(&self, plus: (u32, u8), minus: (u32, u8)) -> Result<(f64, f64), String> {
         let b = self.build()?;
         let node = |pin: (u32, u8)| b.pin_node.iter().find(|n| n.0 == pin).map(|n| n.1).ok_or("ese terminal no está en el circuito");
         let (a, c) = (node(plus)?, node(minus)?);
@@ -1206,7 +1204,20 @@ impl Schematic {
         let mut pushed = b.net.clone();
         pushed.elems.push(("prueba".into(), Elem::I { p: c, n: a, wave: Wave::Dc(OHM_TEST) }));
         let x = pushed.op()?;
-        let rth = (pushed.volt(&x, a) - pushed.volt(&x, c) - vth) / OHM_TEST;
+        Ok((vth, (pushed.volt(&x, a) - pushed.volt(&x, c) - vth) / OHM_TEST))
+    }
+
+    /// The Thévenin and Norton equivalents seen between two nodes of the circuit as it is (in
+    /// DC): the open-circuit voltage, the resistance found by pushing 1 mA in, and their ratio.
+    /// `between` are two pins: (part, pin).
+    pub fn thevenin(&self, plus: (u32, u8), minus: (u32, u8)) -> Result<Vec<String>, String> {
+        let b = self.build()?;
+        let node = |pin: (u32, u8)| b.pin_node.iter().find(|n| n.0 == pin).map(|n| n.1).ok_or("ese terminal no está en el circuito");
+        let (a, c) = (node(plus)?, node(minus)?);
+        if a == c {
+            return Err("los dos terminales están en el mismo nudo".into());
+        }
+        let (vth, rth) = self.thevenin_values(plus, minus)?;
         let mut out = vec![
             format!("1. Tensión en vacío entre los dos puntos: Vth = {}", format_value(vth, "V")),
             format!("2. Se inyecta 1 mA y la tensión cambia {}: Rth = {}", format_value(rth * OHM_TEST, "V"), format_value(rth, "Ω")),

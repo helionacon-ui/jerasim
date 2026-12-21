@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 1.5 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 1.6 · digital y analógica")
 
 
 def page(c, doc):
@@ -415,7 +415,15 @@ for _subject, _repo in _subjects:
 P("<b>Desde los Apuntes.</b> Un enlace a la versión web con el nombre del ejemplo lo abre ya cargado: <font face=\"Courier\">https://helionacon-ui.github.io/jerasim/?ejemplo=Temporizador 555 astable</font> (vale con el principio del nombre). La carpeta docs/guias del repositorio tiene, para cada tema de los Apuntes, un recuadro «Pruébalo en JeraSim» listo para pegar con los enlaces a sus ejemplos.", note)
 P("En el diálogo el nombre completo de cada ejemplo dice además qué enseña (por ejemplo «Amplificador no inversor (ganancia 11)»).", small)
 
-H1("8. Lo que todavía no hace")
+H1("8. Ejercicios que se corrigen solos")
+pic("ejercicio", "El Thévenin de un puente: dos respuestas marcadas para revisar y la solución a la vista.", 0.85)
+steps(["Pulsa <b>Ejercicios</b> (barra de arriba; en el móvil, dentro de Archivo) y elige uno. Se abre su circuito, cada vez con valores distintos, y una ventana con el enunciado.",
+       "Calcula a mano y escribe cada resultado en su casilla, como se escribe el valor de una pieza: 4.7k, 2.5m, 330u…",
+       "<b>Comprobar</b> marca cada respuesta: «Bien» o «Revisa». Se da por buena con un 2 % de margen.",
+       "<b>Ver solución</b> enseña los resultados. Con «Simular» y «Pasos del cálculo» ves además cómo salen.",
+       "<b>Otros valores</b> te pone el mismo ejercicio con números nuevos, las veces que quieras."])
+P("Hay seis: divisor de tensión, divisor de corriente, resistencia equivalente, método de nudos, Thévenin de un puente y LED con su resistencia. Las respuestas las calcula el simulador con el circuito que hay en la hoja, así que si cambias una pieza, la corrección cambia con ella. La ventana se puede mover y plegar.", note)
+H1("9. Lo que todavía no hace")
 P("Para que no haya sorpresas, esto es lo que <b>no</b> hace esta versión:")
 for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, y solo con los símbolos básicos (sin operacionales ni símbolos propios). El conversor está probado con archivos escritos a mano siguiendo el formato, no con una colección de esquemas reales: si uno falla, dímelo. No abre archivos de Multisim (.ms14).",
           "Los modelos son los sencillos de clase: diodo exponencial con ruptura, bipolar de Ebers-Moll, MOSFET cuadrático y operacional con ganancia, saturación y un polo. De un .model de fabricante solo se usan los parámetros que esos modelos tienen; capacidades internas, tiempos de conmutación y temperatura se ignoran. Un .subckt funciona si por dentro usa las piezas admitidas.",

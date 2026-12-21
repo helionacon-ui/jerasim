@@ -1509,3 +1509,28 @@ fn thevenin_real_amplifiers_power_and_distortion() {
     assert!(jerasim_engine::analog::thd(&t, &sine).unwrap() < 0.01);
     assert!((jerasim_engine::analog::thd(&t, &square).unwrap() - 0.457).abs() < 0.03);
 }
+
+#[test]
+fn exercises_correct_themselves() {
+    use jerasim_engine::exercise::{EXERCISES, check};
+    for ex in EXERCISES {
+        // Every exercise can be made and answered, and a new try is a different problem.
+        let seeds: Vec<Vec<f64>> = (0..6).map(|seed| ex.answers(&ex.project(seed).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", ex.name))).collect();
+        assert!(seeds.iter().all(|a| a.len() == ex.questions.len() && a.iter().all(|v| v.is_finite())), "{}", ex.name);
+        assert!(seeds.iter().any(|a| *a != seeds[0]), "{} never changes", ex.name);
+        assert_eq!(ex.answers(&ex.project(3).unwrap()).unwrap(), seeds[3]);
+    }
+    // The divider with the values of the example: 5 V, 5 mA, 25 mW; and how answers are read.
+    let ex = &EXERCISES[0];
+    let mut p = ex.project(0).unwrap();
+    for (label, value) in [("V1", "10"), ("R1", "1k"), ("R2", "1k")] {
+        p.analog.parts.iter_mut().find(|x| x.label == label).unwrap().params[0] = value.into();
+    }
+    let right = ex.answers(&p).unwrap();
+    assert!((right[0] - 5.0).abs() < 1e-3 && (right[1] - 5e-3).abs() < 1e-6 && (right[2] - 25e-3).abs() < 1e-5, "{right:?}");
+    assert_eq!(check("5", right[0], 0.02), Some(true));
+    assert_eq!(check("5,05", right[0], 0.02), Some(true));
+    assert_eq!(check("5m", right[1], 0.02), Some(true));
+    assert_eq!(check("0.5", right[0], 0.02), Some(false));
+    assert_eq!(check("cinco", right[0], 0.02), None);
+}

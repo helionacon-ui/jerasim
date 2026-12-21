@@ -37,6 +37,8 @@ abren los mismos archivos.
   electrónica, Electrónica digital y Regulación automática, con enlace a la guía de cada tema.
   Y al revés: `…/jerasim/?ejemplo=NOMBRE` abre un ejemplo en la versión web, y `docs/guias` tiene
   el recuadro «Pruébalo en JeraSim» de cada tema, listo para pegar en los Apuntes.
+- **Ejercicios que se corrigen solos**: seis problemas de Análisis de circuitos y electrónica, con
+  valores distintos cada vez; escribes tus resultados y la app los marca.
 - **Para estudiar**: equivalente Thévenin y Norton, diagrama de fasores, potencia de cada pieza,
   distorsión armónica, pasos del cálculo del método de nudos, notas de texto en la hoja, y exportar
   la pantalla como imagen (PNG) y las curvas como datos (CSV).
