@@ -1,0 +1,810 @@
+//! JeraSim: logic circuits, Karnaugh maps and Moore/Mealy machines on Android phones and
+//! tablets (and in a desktop window, for trying things out). One egui app; the engine does the
+//! sums. At start the user picks one of two looks (see `theme`).
+
+#[cfg(target_os = "android")]
+mod android;
+mod circuit_ui;
+pub mod files;
+mod fsm_ui;
+mod kmap_ui;
+mod logo;
+mod route;
+pub mod theme;
+mod view;
+
+use egui::{Align2, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use files::Store;
+use jerasim_engine::{Project, Tool};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use theme::{Palette, Skin};
+
+pub const APP_ID: &str = "JeraSim";
+
+/// Shown in Ayuda so it's clear which build is installed. Set at build time by packaging.
+pub const BUILD: &str = match option_env!("JERASIM_BUILD") {
+    Some(b) => b,
+    None => "local",
+};
+const SAVE_KEY: &str = "jerasim";
+
+/// What the shell can ask of the platform: on Android the activity, on the desktop nothing.
+pub trait Platform {
+    /// The window's content rect in pixels (left, top, right, bottom): the part the system bars
+    /// and the on-screen keyboard leave.
+    fn content_rect(&self) -> Option<[i32; 4]> {
+        None
+    }
+    fn soft_keyboard(&self, _show: bool) {}
+    /// Whether files can be copied to and from the public Download/JeraSim folder.
+    fn has_downloads(&self) -> bool {
+        false
+    }
+    fn export_to_downloads(&self, _name: &str, _bytes: &[u8]) -> Result<String, String> {
+        Err("no disponible".into())
+    }
+    fn list_downloads(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn read_download(&self, _name: &str) -> Result<Vec<u8>, String> {
+        Err("no disponible".into())
+    }
+    /// A file just handed to the app via «Abrir con»/«Compartir».
+    fn take_opened_file(&self) -> Option<(String, Vec<u8>)> {
+        None
+    }
+}
+
+pub struct NoPlatform;
+impl Platform for NoPlatform {}
+
+/// What a page gets from the shell.
+pub(crate) struct Env<'a> {
+    pub pal: &'a Palette,
+    pub skin: Skin,
+    pub touch: bool,
+    pub wide: bool,
+    /// A message to show for a moment (text, is it an error).
+    pub say: &'a mut Option<(String, bool)>,
+    /// A page asks to show another one.
+    pub goto: &'a mut Option<Tool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+enum Tab {
+    #[default]
+    Circuit,
+    Fsm,
+    Kmap,
+    Analog,
+}
+
+impl From<Tool> for Tab {
+    fn from(t: Tool) -> Tab {
+        match t {
+            Tool::Circuit => Tab::Circuit,
+            Tool::Fsm => Tab::Fsm,
+            Tool::Kmap => Tab::Kmap,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Saved {
+    skin: Option<Skin>,
+    remember: bool,
+    project: Option<String>,
+    file_name: String,
+    tab: Tab,
+}
+
+enum Dialog {
+    Open,
+    SaveAs,
+    Examples,
+    Help,
+    /// There are changes not saved; this is what was asked for.
+    Unsaved(Box<(Project, String)>),
+}
+
+pub struct App {
+    project: Project,
+    /// The name it was saved under; empty for a project never saved.
+    file_name: String,
+    /// The project as last saved or opened, to tell whether there are changes.
+    clean: Project,
+    skin: Option<Skin>,
+    remember: bool,
+    tab: Tab,
+    circuit: circuit_ui::CircuitUi,
+    fsm: fsm_ui::FsmUi,
+    kmap: kmap_ui::KmapUi,
+    store: Store,
+    platform: Box<dyn Platform>,
+    dialog: Option<Dialog>,
+    save_name: String,
+    toast: Option<(String, bool, f64)>,
+    keyboard_shown: bool,
+    styled_for: Option<(Skin, bool)>,
+    touch: bool,
+}
+
+fn insets(rect: [i32; 4], screen_px: [f32; 2], ppp: f32) -> [f32; 4] {
+    let [l, t, r, b] = rect;
+    let ppp = ppp.max(0.1);
+    [(l.max(0) as f32) / ppp, (t.max(0) as f32) / ppp, ((screen_px[0] - r as f32).max(0.0)) / ppp, ((screen_px[1] - b as f32).max(0.0)) / ppp]
+}
+
+/// Android's Back closes what Escape closes on the desktop.
+pub fn back_is_escape(raw: &mut egui::RawInput) {
+    for event in &mut raw.events {
+        if let egui::Event::Key { key, .. } = event
+            && *key == egui::Key::BrowserBack
+        {
+            *key = egui::Key::Escape;
+        }
+    }
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, platform: Box<dyn Platform>, data_dir: PathBuf) -> Self {
+        Self::with_store(cc, platform, Store::new(data_dir))
+    }
+
+    pub fn with_store(cc: &eframe::CreationContext<'_>, platform: Box<dyn Platform>, store: Store) -> Self {
+        let saved: Saved = cc.storage.and_then(|s| eframe::get_value(s, SAVE_KEY)).unwrap_or_default();
+        let restored = saved.project.as_deref().and_then(|j| Project::from_json(j).ok());
+        let first_run = restored.is_none();
+        let project = restored.unwrap_or_else(|| jerasim_engine::examples().into_iter().next().map(|e| e.1).unwrap_or_default());
+        let clean = if saved.file_name.is_empty() {
+            project.clone()
+        } else {
+            store.read(&saved.file_name).ok().and_then(|t| Project::from_json(&t).ok()).unwrap_or_else(|| project.clone())
+        };
+        let mut app = Self {
+            tab: if first_run { project.tool.into() } else { saved.tab },
+            project,
+            file_name: saved.file_name,
+            clean,
+            skin: saved.skin.filter(|_| saved.remember),
+            remember: saved.remember,
+            circuit: Default::default(),
+            fsm: Default::default(),
+            kmap: Default::default(),
+            store,
+            platform,
+            dialog: None,
+            save_name: String::new(),
+            toast: None,
+            keyboard_shown: false,
+            styled_for: None,
+            touch: cfg!(target_os = "android"),
+        };
+        app.startup_env();
+        app
+    }
+
+    /// Desktop preview only: JERASIM_SKIN (banco/trazo), JERASIM_EXAMPLE (part of a name),
+    /// JERASIM_TAB (circuito/estados/karnaugh/analogico) and JERASIM_SUB (tabla/simular/diseño)
+    /// open the app straight on a page, to look at it.
+    #[cfg(not(target_os = "android"))]
+    fn startup_env(&mut self) {
+        let var = |k: &str| std::env::var(k).ok();
+        match var("JERASIM_SKIN").as_deref() {
+            Some("banco") => self.skin = Some(Skin::Banco),
+            Some("trazo") => self.skin = Some(Skin::Trazo),
+            Some("elegir") => self.skin = None,
+            _ => {}
+        }
+        if let Some(name) = var("JERASIM_EXAMPLE")
+            && let Some((_, p)) = jerasim_engine::examples().into_iter().find(|e| e.1.name.contains(&name))
+        {
+            self.load(p, String::new());
+        }
+        match var("JERASIM_TAB").as_deref() {
+            Some("circuito") => self.tab = Tab::Circuit,
+            Some("estados") => self.tab = Tab::Fsm,
+            Some("karnaugh") => self.tab = Tab::Kmap,
+            Some("analogico") => self.tab = Tab::Analog,
+            _ => {}
+        }
+        if let Some(sub) = var("JERASIM_SUB") {
+            self.fsm.open_sub(&sub);
+            if sub == "circuito" {
+                self.fsm.generate(&mut self.project);
+                self.tab = Tab::Circuit;
+            }
+        }
+    }
+    #[cfg(target_os = "android")]
+    fn startup_env(&mut self) {}
+
+    fn say(&mut self, text: impl Into<String>, error: bool) {
+        self.toast = Some((text.into(), error, -1.0));
+    }
+
+    /// Whether there are changes to save. Flipping a switch is using the circuit, not editing it.
+    fn dirty(&self) -> bool {
+        let switches_off = |p: &Project| {
+            let mut p = p.clone();
+            p.circuit.comps.iter_mut().for_each(|c| c.on = false);
+            p
+        };
+        self.project != self.clean && switches_off(&self.project) != switches_off(&self.clean)
+    }
+
+    /// Puts a project on screen (opened, an example, or a new one).
+    fn load(&mut self, project: Project, file_name: String) {
+        self.tab = project.tool.into();
+        self.clean = project.clone();
+        self.project = project;
+        self.file_name = file_name;
+        self.circuit.reset();
+        self.fsm.reset();
+        self.dialog = None;
+    }
+
+    /// The same, asking first when there are changes that were not saved.
+    fn load_asking(&mut self, project: Project, file_name: String) {
+        if self.dirty() {
+            self.dialog = Some(Dialog::Unsaved(Box::new((project, file_name))));
+        } else {
+            self.load(project, file_name);
+        }
+    }
+
+    fn save_as(&mut self, name: &str) -> bool {
+        self.project.name = name.trim().to_string();
+        self.project.tool = match self.tab {
+            Tab::Fsm => Tool::Fsm,
+            Tab::Kmap => Tool::Kmap,
+            _ => Tool::Circuit,
+        };
+        let result = self.project.to_json().and_then(|text| self.store.write(name, &text));
+        match result {
+            Ok(p) => {
+                self.file_name = files::clean_name(name);
+                self.clean = self.project.clone();
+                let shown = self.store.display(&p);
+                self.say(format!("Guardado en {shown}"), false);
+                true
+            }
+            Err(e) => {
+                self.say(format!("No se pudo guardar: {e}"), true);
+                false
+            }
+        }
+    }
+
+    fn save(&mut self) {
+        if self.file_name.is_empty() {
+            self.save_name = if self.project.name.is_empty() { "mi circuito".into() } else { self.project.name.clone() };
+            self.dialog = Some(Dialog::SaveAs);
+        } else {
+            let name = self.file_name.clone();
+            self.save_as(&name);
+        }
+    }
+
+    /// A file that came from outside (another app, Descargas): checked, kept in the app's folder
+    /// and opened.
+    fn open_bytes(&mut self, name: &str, bytes: &[u8]) {
+        let text = jerasim_engine::decode_text(bytes);
+        match Project::from_json(&text) {
+            Ok(p) => {
+                let stem = std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("importado").to_string();
+                let kept = self.store.write(&stem, &text).is_ok();
+                self.load_asking(p, if kept { files::clean_name(&stem) } else { String::new() });
+                self.say(format!("Abierto {name}"), false);
+            }
+            Err(e) => self.say(format!("No se pudo abrir {name}: {e}"), true),
+        }
+    }
+
+    fn top_bar(&mut self, ui: &mut egui::Ui, pal: &Palette, skin: Skin) {
+        ui.horizontal_wrapped(|ui| {
+            let (r, p) = ui.allocate_painter(Vec2::splat(30.0), Sense::hover());
+            logo::paint(&p, r.rect, pal.rounding as f32);
+            ui.label(RichText::new("JeraSim").strong());
+            let name = if self.file_name.is_empty() { "sin guardar".to_string() } else { self.file_name.clone() };
+            ui.label(RichText::new(format!("{name}{}", if self.dirty() { " •" } else { "" })).color(pal.dim));
+            ui.separator();
+            let narrow = ui.ctx().content_rect().width() < 700.0;
+            let mut act = None;
+            let items = ["Nuevo", "Abrir", "Guardar", "Guardar como", "Ejemplos"];
+            if narrow {
+                ui.menu_button("Archivo", |ui| {
+                    for (k, name) in items.iter().enumerate() {
+                        if ui.button(*name).clicked() {
+                            act = Some(k);
+                            ui.close();
+                        }
+                    }
+                });
+            } else {
+                for (k, name) in items.iter().enumerate() {
+                    if ui.button(*name).clicked() {
+                        act = Some(k);
+                    }
+                }
+            }
+            match act {
+                Some(0) => self.load_asking(Project::default(), String::new()),
+                Some(1) => self.dialog = Some(Dialog::Open),
+                Some(2) => self.save(),
+                Some(3) => {
+                    self.save_name = if self.file_name.is_empty() { "mi circuito".into() } else { self.file_name.clone() };
+                    self.dialog = Some(Dialog::SaveAs);
+                }
+                Some(4) => self.dialog = Some(Dialog::Examples),
+                _ => {}
+            }
+            if ui.button("Interfaz").on_hover_text("Cambiar entre Banco de trabajo y Esquema clásico").clicked() {
+                self.skin = None;
+            }
+            if ui.button("Ayuda").clicked() {
+                self.dialog = Some(Dialog::Help);
+            }
+            if skin == Skin::Trazo {
+                ui.separator();
+                self.tabs(ui);
+            }
+        });
+    }
+
+    fn tabs(&mut self, ui: &mut egui::Ui) {
+        let narrow = ui.ctx().content_rect().width() < 700.0;
+        for (t, name) in [
+            (Tab::Circuit, "Circuito"),
+            (Tab::Fsm, if narrow { "Estados" } else { "Máquina de estados" }),
+            (Tab::Kmap, "Karnaugh"),
+            (Tab::Analog, "Analógico"),
+        ] {
+            if ui.selectable_label(self.tab == t, name).clicked() {
+                self.tab = t;
+            }
+        }
+    }
+
+    /// The first screen: which of the two looks to work with.
+    fn chooser(&mut self, ui: &mut egui::Ui, inner: Rect) {
+        let pal = Skin::Banco.palette();
+        ui.painter().rect_filled(inner, 0.0, pal.chrome);
+        let wide = inner.width() >= 700.0;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner.shrink(16.0)), |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(if wide { 30.0 } else { 6.0 });
+                    let (r, p) = ui.allocate_painter(Vec2::splat(96.0), Sense::hover());
+                    logo::paint(&p, r.rect, 20.0);
+                    ui.label(RichText::new("JeraSim").size(28.0).strong());
+                    ui.label(RichText::new("¿Con qué interfaz quieres trabajar?").size(17.0));
+                    ui.add_space(10.0);
+                });
+                let card = Vec2::new(if wide { (ui.available_width() - 24.0) / 2.0 } else { ui.available_width() }.min(460.0), 250.0);
+                let mut picked = None;
+                let total = if wide { card.x * 2.0 + 16.0 } else { card.x };
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
+                    for skin in [Skin::Banco, Skin::Trazo] {
+                        let (resp, painter) = ui.allocate_painter(card, Sense::click());
+                        let sp = skin.palette();
+                        let rect = resp.rect;
+                        let border = if resp.hovered() { Stroke::new(2.5, pal.accent) } else { Stroke::new(1.0, pal.dim) };
+                        painter.rect_filled(rect, 10.0, egui::Color32::WHITE);
+                        painter.rect_stroke(rect, 10.0, border, egui::StrokeKind::Inside);
+                        // A small picture of the look.
+                        let pic = Rect::from_min_size(rect.min + Vec2::splat(12.0), Vec2::new(rect.width() - 24.0, 130.0));
+                        painter.rect_filled(pic, sp.rounding as f32, sp.canvas);
+                        painter.rect_filled(Rect::from_min_size(pic.min, Vec2::new(pic.width(), 18.0)), 0.0, sp.chrome);
+                        for k in 0..6 {
+                            painter.rect_filled(
+                                Rect::from_min_size(pic.min + Vec2::new(6.0 + 22.0 * k as f32, 4.0), Vec2::new(16.0, 10.0)),
+                                sp.rounding as f32 / 3.0,
+                                sp.part.gamma_multiply(0.45),
+                            );
+                        }
+                        let mut sheet = Rect::from_min_max(pic.min + Vec2::new(0.0, 18.0), pic.max);
+                        if skin == Skin::Banco {
+                            let bins = Rect::from_min_size(sheet.min, Vec2::new(52.0, sheet.height()));
+                            painter.rect_filled(bins, 0.0, sp.chrome);
+                            for k in 0..5 {
+                                painter.rect_filled(
+                                    Rect::from_min_size(bins.min + Vec2::new(6.0, 8.0 + 18.0 * k as f32), Vec2::new(40.0, 10.0)),
+                                    3.0,
+                                    sp.part.gamma_multiply(0.3),
+                                );
+                            }
+                            sheet.min.x += 52.0;
+                        }
+                        view::grid(&painter.with_clip_rect(sheet), sheet, &view::View { pan: Vec2::ZERO, zoom: 0.8 }, sp.grid, skin == Skin::Banco);
+                        let c = sheet.center();
+                        let gate = Rect::from_center_size(c, Vec2::new(40.0, 30.0));
+                        painter.rect_filled(gate, sp.rounding as f32, sp.part_fill);
+                        painter.rect_stroke(gate, sp.rounding as f32, Stroke::new(1.6, sp.part), egui::StrokeKind::Middle);
+                        painter.text(c, Align2::CENTER_CENTER, "&", FontId::proportional(15.0), sp.text);
+                        for dy in [-8.0, 8.0] {
+                            painter.line_segment(
+                                [Pos2::new(gate.min.x - 46.0, c.y + dy), Pos2::new(gate.min.x, c.y + dy)],
+                                Stroke::new(1.8, if dy < 0.0 { sp.wire_on } else { sp.wire }),
+                            );
+                        }
+                        painter.line_segment([Pos2::new(gate.max.x, c.y), Pos2::new(gate.max.x + 46.0, c.y)], Stroke::new(1.8, sp.wire));
+                        painter.text(
+                            Pos2::new(rect.min.x + 14.0, pic.max.y + 12.0),
+                            Align2::LEFT_TOP,
+                            skin.title(),
+                            FontId::proportional(19.0),
+                            pal.text,
+                        );
+                        let galley = painter.layout(skin.about().to_string(), FontId::proportional(13.5), pal.dim, rect.width() - 28.0);
+                        painter.galley(Pos2::new(rect.min.x + 14.0, pic.max.y + 40.0), galley, pal.dim);
+                        if resp.clicked() {
+                            picked = Some(skin);
+                        }
+                        ui.add_space(8.0);
+                    }
+                });
+                ui.vertical_centered(|ui| {
+                    ui.add_space(10.0);
+                    ui.checkbox(&mut self.remember, "Recordar mi elección (se puede cambiar con el botón «Interfaz»)");
+                    ui.label(
+                        RichText::new("Las dos hacen lo mismo y abren los mismos archivos: solo cambia cómo se ve y dónde están las cosas.")
+                            .color(pal.dim)
+                            .small(),
+                    );
+                });
+                if picked.is_some() {
+                    self.skin = picked;
+                    self.styled_for = None;
+                }
+            });
+        });
+    }
+
+    fn analog(ui: &mut egui::Ui, pal: &Palette) {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.panel).inner_margin(16)).show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.label(RichText::new("Simulación analógica: todavía no").size(20.0).strong());
+                ui.add_space(6.0);
+                ui.label("Esta primera versión es la parte digital. La analógica es la fase 2 del proyecto:");
+                for line in [
+                    "• Editor de esquemas con resistencias, condensadores, bobinas, fuentes, diodos, transistores y operacionales.",
+                    "• Análisis de punto de trabajo, transitorio, barrido en continua y respuesta en frecuencia.",
+                    "• Abrir esquemas .asc y listas de conexiones .cir, e importar modelos .lib / .sub / .mod.",
+                    "• Osciloscopio, multímetro y diagrama de Bode como instrumentos.",
+                ] {
+                    ui.label(line);
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new("Mientras tanto, esta pestaña no simula nada: no hay nada a medias escondido aquí.").color(pal.dim));
+            });
+        });
+    }
+
+    fn dialogs(&mut self, ctx: &egui::Context, pal: &Palette) {
+        let Some(dialog) = self.dialog.take() else { return };
+        let mut open = true;
+        let mut keep = true;
+        let centre = |w: egui::Window<'static>| w.collapsible(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).resizable(false);
+        match &dialog {
+            Dialog::Open => {
+                centre(egui::Window::new("Abrir")).open(&mut open).show(ctx, |ui| {
+                    ui.set_width(ui.available_width().min(380.0));
+                    egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                        ui.label(RichText::new("En la carpeta de JeraSim").strong());
+                        let names = self.store.list();
+                        if names.is_empty() {
+                            ui.label(RichText::new("Todavía no has guardado ningún proyecto.").color(pal.dim));
+                        }
+                        for name in names {
+                            ui.horizontal(|ui| {
+                                if ui.button("Abrir").clicked() {
+                                    match self.store.read(&name).and_then(|t| Project::from_json(&t)) {
+                                        Ok(p) => {
+                                            self.load_asking(p, name.clone());
+                                            keep = matches!(self.dialog, Some(Dialog::Unsaved(_)));
+                                        }
+                                        Err(e) => self.say(format!("No se pudo abrir {name}: {e}"), true),
+                                    }
+                                }
+                                if ui.button("🗑").on_hover_text("Borrar el archivo").clicked() {
+                                    match self.store.delete(&name) {
+                                        Ok(()) => self.say(format!("Borrado {name}"), false),
+                                        Err(e) => self.say(format!("No se pudo borrar: {e}"), true),
+                                    }
+                                }
+                                ui.label(&name);
+                            });
+                        }
+                        if self.platform.has_downloads() {
+                            ui.separator();
+                            ui.label(RichText::new("En Descargas/JeraSim").strong());
+                            let suffix = format!(".{}", files::EXT);
+                            let found: Vec<String> = self.platform.list_downloads().into_iter().filter(|n| n.ends_with(&suffix)).collect();
+                            if found.is_empty() {
+                                ui.label(RichText::new("No hay archivos .jsim ahí.").color(pal.dim));
+                            }
+                            for name in found {
+                                ui.horizontal(|ui| {
+                                    if ui.button("Traer y abrir").clicked() {
+                                        match self.platform.read_download(&name) {
+                                            Ok(bytes) => {
+                                                self.open_bytes(&name, &bytes);
+                                                keep = matches!(self.dialog, Some(Dialog::Unsaved(_)));
+                                            }
+                                            Err(e) => self.say(format!("No se pudo leer {name}: {e}"), true),
+                                        }
+                                    }
+                                    ui.label(&name);
+                                });
+                            }
+                        }
+                        ui.separator();
+                        ui.label(RichText::new("Desde otra app: toca un archivo .jsim en tu gestor de archivos (o en un correo) y elige «Abrir con JeraSim» o «Compartir».").color(pal.dim).small());
+                        ui.label(RichText::new(format!("Por cable USB: copia los .jsim a {}", self.store.root.display())).color(pal.dim).small());
+                    });
+                });
+            }
+            Dialog::SaveAs => {
+                centre(egui::Window::new("Guardar como")).open(&mut open).show(ctx, |ui| {
+                    ui.label("Nombre del proyecto:");
+                    let edit = ui.add(egui::TextEdit::singleline(&mut self.save_name).desired_width(260.0));
+                    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let exists = self.store.path(&self.save_name).is_file() && files::clean_name(&self.save_name) != self.file_name;
+                    if exists {
+                        ui.colored_label(pal.error, "Ya hay un proyecto con ese nombre: se sustituirá.");
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Guardar").clicked() || enter {
+                            let name = self.save_name.clone();
+                            keep = !self.save_as(&name);
+                        }
+                        if self.platform.has_downloads()
+                            && ui
+                                .button("Guardar y copiar a Descargas")
+                                .on_hover_text("Para verlo desde cualquier gestor de archivos o enviarlo")
+                                .clicked()
+                        {
+                            let name = self.save_name.clone();
+                            if self.save_as(&name) {
+                                let file = format!("{}.{}", files::clean_name(&name), files::EXT);
+                                match self.project.to_json().and_then(|t| self.platform.export_to_downloads(&file, t.as_bytes())) {
+                                    Ok(_) => self.say(format!("Guardado, y copia en Descargas/JeraSim/{file}"), false),
+                                    Err(e) => self.say(format!("Guardado, pero la copia a Descargas falló: {e}"), true),
+                                }
+                                keep = false;
+                            }
+                        }
+                    });
+                });
+            }
+            Dialog::Examples => {
+                centre(egui::Window::new("Ejemplos")).open(&mut open).show(ctx, |ui| {
+                    ui.set_width(ui.available_width().min(380.0));
+                    egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
+                        let mut last = "";
+                        for (group, p) in jerasim_engine::examples() {
+                            if group != last {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(group).strong());
+                                last = group;
+                            }
+                            if ui.button(&p.name).clicked() {
+                                self.load_asking(p, String::new());
+                                keep = matches!(self.dialog, Some(Dialog::Unsaved(_)));
+                            }
+                        }
+                    });
+                });
+            }
+            Dialog::Help => {
+                centre(egui::Window::new("Ayuda")).open(&mut open).show(ctx, |ui| {
+                    ui.set_width(ui.available_width().min(460.0));
+                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                        for (title, text) in HELP {
+                            ui.label(RichText::new(*title).strong());
+                            ui.label(*text);
+                            ui.add_space(6.0);
+                        }
+                        ui.label(RichText::new(format!("JeraSim {} · build {BUILD}", env!("CARGO_PKG_VERSION"))).color(pal.dim).small());
+                        ui.label(RichText::new(format!("Carpeta de proyectos: {}", self.store.root.display())).color(pal.dim).small());
+                    });
+                });
+            }
+            Dialog::Unsaved(next) => {
+                centre(egui::Window::new("Hay cambios sin guardar")).show(ctx, |ui| {
+                    ui.label("Si sigues sin guardar, se pierden los cambios de este proyecto.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Guardar antes").clicked() {
+                            if self.file_name.is_empty() {
+                                self.say("Guárdalo con un nombre y vuelve a abrir el otro", false);
+                                self.save();
+                                keep = false;
+                            } else {
+                                let name = self.file_name.clone();
+                                if self.save_as(&name) {
+                                    self.load(next.0.clone(), next.1.clone());
+                                }
+                                keep = false;
+                            }
+                        }
+                        if ui.button("Seguir sin guardar").clicked() {
+                            self.load(next.0.clone(), next.1.clone());
+                            keep = false;
+                        }
+                        if ui.button("Cancelar").clicked() {
+                            keep = false;
+                        }
+                    });
+                });
+            }
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            open = false;
+        }
+        // A dialog opened from inside this one (save as, unsaved changes) wins.
+        if self.dialog.is_none() && open && keep {
+            self.dialog = Some(dialog);
+        }
+    }
+}
+
+const HELP: &[(&str, &str)] = &[
+    (
+        "Circuito",
+        "Añade componentes y arrástralos. Para unir: toca una salida (a la derecha de la pieza) y luego una entrada (a la izquierda), o arrastra de una a otra. Toca una entrada para quitarle el cable. Los interruptores cambian al tocarlos y el circuito responde al momento; los cables a 1 cambian de color. «Paso» avanza medio periodo de reloj, «▶ Reloj» lo deja correr. El cronograma dibuja relojes, interruptores y LED. «Tabla de verdad» analiza un circuito combinacional y lo lleva a Karnaugh.",
+    ),
+    (
+        "Memorias",
+        "ROM: selecciónala y pulsa «Editar contenido» para escribir una palabra por dirección. RAM: lee siempre la dirección A; escribe DI en el flanco de subida de CLK si WE vale 1.",
+    ),
+    (
+        "Máquina de estados",
+        "Diagrama: «+ Estado», tócalo para ponerle nombre (y salida, si es Moore) y pulsa «Nueva transición desde aquí» y el estado de destino. Toca la etiqueta de una flecha para cambiar su entrada (y su salida, si es Mealy); «-» vale por 0 y 1. Tabla: la tabla de estados y lo que falta. Simular: escribe la secuencia de entrada. Diseño: códigos, ecuaciones de los biestables con su mapa y el circuito hecho.",
+    ),
+    (
+        "Karnaugh",
+        "De 2 a 6 variables. Toca las casillas (0, 1, X) o escribe la función: A'B + C(A ^ D). La negación es A' o !A; el producto, AB o A·B; la suma, A+B. Abajo salen la función mínima y cada grupo con su término.",
+    ),
+    (
+        "Archivos",
+        "Los proyectos (.jsim) se guardan en la carpeta propia de la app, sin pedir permisos. Para sacarlos: «Guardar como» y «Guardar y copiar a Descargas». Para meterlos: «Abrir con JeraSim» desde el gestor de archivos, la carpeta Descargas/JeraSim o el cable USB. Lo que tengas en pantalla se conserva aunque cierres la app.",
+    ),
+];
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let touch = cfg!(target_os = "android") || ctx.input(|i| i.any_touches()) || self.touch;
+        let skin = self.skin.unwrap_or(Skin::Banco);
+        if self.styled_for != Some((skin, touch)) {
+            theme::apply(ctx, skin, touch);
+            self.styled_for = Some((skin, touch));
+            self.touch = touch;
+        }
+        if let Some((name, bytes)) = self.platform.take_opened_file() {
+            self.open_bytes(&name, &bytes);
+        }
+        if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) {
+            self.save();
+        }
+        let wants = ctx.egui_wants_keyboard_input();
+        if wants != self.keyboard_shown {
+            self.platform.soft_keyboard(wants);
+            self.keyboard_shown = wants;
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let screen = ctx.content_rect();
+        let ppp = ctx.pixels_per_point();
+        let [l, t, r, b] = self.platform.content_rect().map(|rc| insets(rc, [screen.width() * ppp, screen.height() * ppp], ppp)).unwrap_or([0.0; 4]);
+        let inner = Rect::from_min_max(screen.min + Vec2::new(l, t), screen.max - Vec2::new(r, b));
+        ui.painter().rect_filled(screen, 0.0, ui.visuals().panel_fill);
+        let Some(skin) = self.skin else {
+            self.chooser(ui, inner);
+            return;
+        };
+        let pal = skin.palette();
+        let wide = inner.width() >= 900.0;
+        let mut say = None;
+        let mut goto = None;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+            ui.set_clip_rect(inner);
+            egui::Panel::top("bar")
+                .frame(egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::symmetric(8, 5)))
+                .show(ui, |ui| self.top_bar(ui, &pal, skin));
+            if skin == Skin::Banco {
+                egui::Panel::top("tabs").frame(egui::Frame::new().fill(pal.panel).inner_margin(egui::Margin::symmetric(8, 3))).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| self.tabs(ui));
+                });
+            }
+            let mut env = Env { pal: &pal, skin, touch: self.touch, wide, say: &mut say, goto: &mut goto };
+            match self.tab {
+                Tab::Circuit => self.circuit.show(ui, &mut self.project, &mut env),
+                Tab::Fsm => self.fsm.show(ui, &mut self.project, &mut env),
+                Tab::Kmap => {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().fill(pal.panel).inner_margin(egui::Margin::symmetric(10, 0)))
+                        .show(ui, |ui| self.kmap.show(ui, &mut self.project.kmap, &mut env));
+                }
+                Tab::Analog => Self::analog(ui, &pal),
+            }
+        });
+        if let Some((text, error)) = say {
+            self.say(text, error);
+        }
+        if let Some(tool) = goto {
+            self.tab = tool.into();
+            if tool == Tool::Circuit {
+                self.circuit.reset();
+            }
+        }
+        self.dialogs(&ctx, &pal);
+        // The message of the moment, at the bottom for a few seconds.
+        let now = ctx.input(|i| i.time);
+        if let Some((text, error, since)) = &mut self.toast {
+            if *since < 0.0 {
+                *since = now;
+            }
+            if now - *since > 4.0 {
+                self.toast = None;
+            } else {
+                let color = if *error { pal.error } else { pal.text };
+                egui::Area::new(egui::Id::unique("toast"))
+                    .order(egui::Order::Foreground)
+                    .anchor(Align2::CENTER_BOTTOM, [0.0, -(b + 70.0)])
+                    .interactable(false)
+                    .show(&ctx, |ui| {
+                        egui::Frame::popup(ui.style()).fill(pal.panel).stroke(Stroke::new(1.0, color)).show(ui, |ui| {
+                            ui.set_max_width(inner.width() - 40.0);
+                            ui.colored_label(color, text.as_str());
+                        });
+                    });
+                ctx.request_repaint_after(std::time::Duration::from_millis(300));
+            }
+        }
+    }
+
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        back_is_escape(raw_input);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        let saved = Saved {
+            skin: self.skin,
+            remember: self.remember,
+            project: self.project.to_json().ok(),
+            file_name: self.file_name.clone(),
+            tab: self.tab,
+        };
+        eframe::set_value(storage, SAVE_KEY, &saved);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn back_closes_like_escape() {
+        let mut raw = egui::RawInput::default();
+        raw.events.push(egui::Event::Key {
+            key: egui::Key::BrowserBack,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        back_is_escape(&mut raw);
+        assert!(matches!(raw.events[0], egui::Event::Key { key: egui::Key::Escape, .. }));
+    }
+
+    #[test]
+    fn insets_leave_the_status_and_navigation_bars() {
+        let i = insets([0, 80, 1080, 2200], [1080.0, 2340.0], 2.0);
+        assert!(i[1] > 0.0 && i[3] > 0.0 && i[0] == 0.0 && i[2] == 0.0);
+    }
+}

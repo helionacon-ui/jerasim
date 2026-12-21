@@ -1,0 +1,11 @@
+/target
+/dist
+/plan
+packaging/android/app/build
+packaging/android/app/src/main/jniLibs
+packaging/android/app/src/main/res/mipmap-*
+packaging/android/.gradle
+packaging/android/build
+*.keystore
+*.jks
+__pycache__/

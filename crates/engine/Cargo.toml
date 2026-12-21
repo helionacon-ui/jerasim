@@ -1,0 +1,19 @@
+[package]
+name = "jerasim-engine"
+description = "JeraSim engine: Boolean minimisation (Karnaugh), Moore/Mealy machines and logic-circuit simulation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

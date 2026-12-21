@@ -1,0 +1,837 @@
+//! The circuit page: parts placed and wired by touch, simulated live (switches react at once,
+//! the clock steps or runs), with the timing diagram, the truth table and the memory editor.
+
+use crate::Env;
+use crate::route::{self, Job, Routed};
+use crate::theme::{Palette, Skin};
+use crate::view::{self, View};
+use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use jerasim_engine::circuit::{Circuit, Comp, Kind, Sim, Table, truth_table};
+use jerasim_engine::logic::{self, Val};
+use jerasim_engine::{KmapDoc, Project, Tool};
+use std::hash::{Hash, Hasher};
+
+pub struct CircuitUi {
+    view: View,
+    sel: Option<u32>,
+    /// An output pin picked as the start of a wire.
+    wire_from: Option<(u32, u8)>,
+    sim: Option<Sim>,
+    sim_key: u64,
+    routed: Option<(u64, Routed)>,
+    running: bool,
+    /// Clock steps per second while running.
+    speed: f32,
+    last_step: f64,
+    show_wave: bool,
+    mem_edit: Option<u32>,
+    table: Option<Result<Table, String>>,
+    picker_open: bool,
+    pub fit: bool,
+}
+
+impl Default for CircuitUi {
+    fn default() -> Self {
+        CircuitUi {
+            view: View::default(),
+            sel: None,
+            wire_from: None,
+            sim: None,
+            sim_key: 0,
+            routed: None,
+            running: false,
+            speed: 2.0,
+            last_step: 0.0,
+            show_wave: true,
+            mem_edit: None,
+            table: None,
+            picker_open: false,
+            fit: true,
+        }
+    }
+}
+
+/// The parts on offer, by family.
+fn families() -> Vec<(&'static str, Vec<Kind>)> {
+    vec![
+        ("Entradas y salidas", vec![Kind::Switch, Kind::Clock, Kind::Zero, Kind::One, Kind::Led, Kind::Seg7]),
+        (
+            "Puertas",
+            vec![
+                Kind::Not,
+                Kind::Buf,
+                Kind::And(2),
+                Kind::And(3),
+                Kind::Or(2),
+                Kind::Or(3),
+                Kind::Nand(2),
+                Kind::Nand(3),
+                Kind::Nor(2),
+                Kind::Nor(3),
+                Kind::Xor(2),
+                Kind::Xnor(2),
+            ],
+        ),
+        ("Biestables", vec![Kind::FfD, Kind::FfJk, Kind::FfT, Kind::FfSr, Kind::LatchD]),
+        ("Bloques", vec![Kind::Mux(1), Kind::Mux(2), Kind::Decoder(2), Kind::Decoder(3), Kind::Adder(4), Kind::Counter(4), Kind::Register(4)]),
+        (
+            "Memorias",
+            vec![Kind::Rom { addr: 2, data: 4 }, Kind::Rom { addr: 4, data: 8 }, Kind::Ram { addr: 2, data: 4 }, Kind::Ram { addr: 4, data: 4 }],
+        ),
+    ]
+}
+
+fn is_gate(k: &Kind) -> bool {
+    matches!(k, Kind::And(_) | Kind::Or(_) | Kind::Nand(_) | Kind::Nor(_) | Kind::Xor(_) | Kind::Xnor(_))
+}
+
+/// The size of a part on the sheet: widths in tens and heights in twenties, so that every pin
+/// falls on the routing grid.
+fn size(k: &Kind) -> Vec2 {
+    let pins = k.inputs().len().max(k.outputs().len()) as f32;
+    match k {
+        Kind::Switch | Kind::Clock => Vec2::new(50.0, 40.0),
+        Kind::Zero | Kind::One => Vec2::new(30.0, 40.0),
+        Kind::Led => Vec2::new(40.0, 40.0),
+        Kind::Seg7 => Vec2::new(60.0, 100.0),
+        Kind::Not | Kind::Buf => Vec2::new(50.0, 40.0),
+        _ if is_gate(k) => Vec2::new(60.0, (pins * 20.0).max(40.0)),
+        Kind::Rom { .. } | Kind::Ram { .. } => Vec2::new(100.0, pins * 20.0 + 20.0),
+        _ => Vec2::new(80.0, (pins * 20.0 + 20.0).max(60.0)),
+    }
+}
+
+/// How far down the side pin `i` of `n` is: pins are `step` apart, centred.
+fn pin_y(i: usize, n: usize, h: f32, step: f32) -> f32 {
+    h / 2.0 + (i as f32 - (n as f32 - 1.0) / 2.0) * step
+}
+
+/// Where a part is drawn: on the grid, wherever it has been dragged to.
+fn origin(c: &Comp) -> [f32; 2] {
+    [(c.pos[0] / GRID).round() * GRID, (c.pos[1] / GRID).round() * GRID]
+}
+
+fn in_pos(c: &Comp, i: usize) -> [f32; 2] {
+    let o = origin(c);
+    [o[0], o[1] + pin_y(i, c.kind.inputs().len(), size(&c.kind).y, 20.0)]
+}
+
+fn out_pos(c: &Comp, i: usize) -> [f32; 2] {
+    let (o, s) = (origin(c), size(&c.kind));
+    [o[0] + s.x, o[1] + pin_y(i, c.kind.outputs().len(), s.y, 20.0)]
+}
+
+const GRID: f32 = 10.0;
+
+fn cell(p: [f32; 2]) -> route::Cell {
+    ((p[0] / GRID).round() as i32, (p[1] / GRID).round() as i32)
+}
+
+/// The way of every wire, for the parts where they are now.
+fn routes(c: &Circuit) -> Routed {
+    let obstacles: Vec<_> = c
+        .comps
+        .iter()
+        .map(|x| {
+            let (a, s) = (origin(x), size(&x.kind));
+            let (p, q) = (cell(a), cell([a[0] + s.x, a[1] + s.y]));
+            (p.0, p.1, q.0, q.1)
+        })
+        .collect();
+    let mut nets: Vec<(u32, u8)> = Vec::new();
+    let jobs: Vec<Job> = c
+        .wires
+        .iter()
+        .map(|w| {
+            let net = nets.iter().position(|n| *n == w.from).unwrap_or_else(|| {
+                nets.push(w.from);
+                nets.len() - 1
+            });
+            match (c.comp(w.from.0), c.comp(w.to.0)) {
+                (Some(a), Some(b)) => Job { net: net as u32, from: cell(out_pos(a, w.from.1 as usize)), to: cell(in_pos(b, w.to.1 as usize)) },
+                // A wire to nowhere gets no way.
+                _ => Job { net: net as u32, from: (0, 0), to: (0, 0) },
+            }
+        })
+        .collect();
+    let mut r = route::route(&obstacles, &jobs);
+    // Joints remember the output they belong to, to take its colour.
+    for j in &mut r.joints {
+        j.0 = c.wires.iter().position(|w| nets.get(j.0 as usize) == Some(&w.from)).unwrap_or(0) as u32;
+    }
+    r
+}
+
+/// Which segments (a…g) are lit for each hexadecimal digit.
+const SEGMENTS: [&str; 16] =
+    ["abcdef", "bc", "abdeg", "abcdg", "bcfg", "acdfg", "acdefg", "abc", "abcdefg", "abcdfg", "abcefg", "cdefg", "adef", "bcdeg", "adefg", "aefg"];
+
+fn key(c: &Circuit) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for x in &c.comps {
+        (x.id, format!("{:?}", x.kind), x.period, &x.mem).hash(&mut h);
+    }
+    for w in &c.wires {
+        (w.from, w.to).hash(&mut h);
+    }
+    h.finish()
+}
+
+impl CircuitUi {
+    pub fn reset(&mut self) {
+        self.sel = None;
+        self.wire_from = None;
+        self.sim = None;
+        self.running = false;
+        self.table = None;
+        self.mem_edit = None;
+        self.fit = true;
+    }
+
+    fn add(&mut self, c: &mut Circuit, kind: Kind, rect: Rect) {
+        let mut pos = self.view.centre(rect);
+        let n = c.comps.len() as f32;
+        pos[0] += (n % 5.0) * 20.0 - 40.0;
+        pos[1] += (n % 7.0) * 20.0 - 60.0;
+        let label = match kind {
+            Kind::Switch => (b'A'..=b'Z').map(|l| (l as char).to_string()).find(|l| !c.comps.iter().any(|x| x.label == *l)).unwrap_or_default(),
+            Kind::Led => (1..99).map(|i| format!("L{i}")).find(|l| !c.comps.iter().any(|x| x.label == *l)).unwrap_or_default(),
+            Kind::Clock => "CLK".into(),
+            _ => String::new(),
+        };
+        self.sel = Some(c.add(kind, pos, &label));
+        self.picker_open = false;
+    }
+
+    fn picker(&mut self, ui: &mut egui::Ui, c: &mut Circuit, rect: Rect) {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for (family, kinds) in families() {
+                egui::CollapsingHeader::new(family).default_open(true).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for k in kinds {
+                            if ui.button(k.title()).clicked() {
+                                self.add(c, k, rect);
+                            }
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, project: &mut Project, env: &mut Env) {
+        let pal = env.pal;
+        let c = &mut project.circuit;
+        // The simulation follows the circuit: a new one whenever parts or wires change.
+        let k = key(c);
+        if self.sim.is_none() || self.sim_key != k {
+            self.sim = Some(Sim::new(c));
+            self.sim_key = k;
+        }
+        let now = ui.input(|i| i.time);
+        if let Some(sim) = &mut self.sim {
+            sim.propagate(c);
+            if self.running {
+                if now - self.last_step >= 1.0 / self.speed as f64 {
+                    sim.step(c);
+                    self.last_step = now;
+                }
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
+            }
+        }
+        let full = ui.available_rect_before_wrap();
+        let side = env.wide && env.skin == Skin::Banco;
+
+        egui::Panel::top("circ_bar").frame(egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::symmetric(8, 4))).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if !side && ui.button("+ Componente").clicked() {
+                    self.picker_open = !self.picker_open;
+                }
+                let has_clock = c.comps.iter().any(|x| x.kind == Kind::Clock);
+                if ui.add_enabled(has_clock, egui::Button::new(if self.running { "⏸ Parar" } else { "▶ Reloj" })).clicked() {
+                    self.running = !self.running;
+                }
+                if ui.button("Paso").on_hover_text("Avanza medio periodo de reloj").clicked()
+                    && let Some(sim) = &mut self.sim
+                {
+                    sim.step(c);
+                }
+                if ui.button("Reiniciar").clicked() {
+                    self.sim = None;
+                    self.running = false;
+                }
+                if self.running || env.wide {
+                    ui.add(egui::Slider::new(&mut self.speed, 0.5..=20.0).logarithmic(true).suffix(" pasos/s").max_decimals(1));
+                }
+                ui.separator();
+                ui.toggle_value(&mut self.show_wave, "Cronograma");
+                if ui.button("Tabla de verdad").clicked() {
+                    self.table = Some(truth_table(c));
+                }
+                if ui.button("Encajar").clicked() {
+                    self.fit = true;
+                }
+                if let Some(sim) = &self.sim {
+                    ui.label(RichText::new(format!("t = {}", sim.time)).color(pal.dim));
+                    if sim.unstable {
+                        ui.colored_label(pal.error, "⚠ No se estabiliza: hay un lazo de puertas que oscila");
+                    }
+                }
+            });
+        });
+
+        egui::Panel::bottom("circ_props").frame(egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::symmetric(8, 6))).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if let Some(from) = self.wire_from {
+                    let name = c.comp(from.0).map(|x| if x.label.is_empty() { x.kind.title() } else { x.label.clone() }).unwrap_or_default();
+                    ui.colored_label(pal.accent, format!("Cable desde {name}: toca la entrada a la que va"));
+                    if ui.button("Cancelar").clicked() {
+                        self.wire_from = None;
+                    }
+                    return;
+                }
+                let Some(id) = self.sel.filter(|id| c.comp(*id).is_some()) else {
+                    ui.label(
+                        RichText::new(
+                            "Toca una salida (derecha) y luego una entrada (izquierda) para unirlas. Toca una entrada para quitarle el cable.",
+                        )
+                        .color(pal.dim),
+                    );
+                    return;
+                };
+                let mut delete = false;
+                let mut resize: Option<Kind> = None;
+                if let Some(x) = c.comp_mut(id) {
+                    ui.label(RichText::new(x.kind.title()).strong());
+                    ui.label("Nombre:");
+                    ui.add(egui::TextEdit::singleline(&mut x.label).desired_width(70.0));
+                    match x.kind {
+                        Kind::Clock => {
+                            ui.label("Medio periodo:");
+                            ui.add(egui::DragValue::new(&mut x.period).range(1..=64).suffix(" pasos"));
+                        }
+                        Kind::Rom { .. } | Kind::Ram { .. } => {
+                            if ui.button("Editar contenido").clicked() {
+                                self.mem_edit = Some(id);
+                            }
+                        }
+                        Kind::And(n) | Kind::Or(n) | Kind::Nand(n) | Kind::Nor(n) | Kind::Xor(n) | Kind::Xnor(n) => {
+                            ui.label("Entradas:");
+                            let with = |m: u8| match x.kind {
+                                Kind::And(_) => Kind::And(m),
+                                Kind::Or(_) => Kind::Or(m),
+                                Kind::Nand(_) => Kind::Nand(m),
+                                Kind::Nor(_) => Kind::Nor(m),
+                                Kind::Xor(_) => Kind::Xor(m),
+                                _ => Kind::Xnor(m),
+                            };
+                            if ui.add_enabled(n > 2, egui::Button::new("−")).clicked() {
+                                resize = Some(with(n - 1));
+                            }
+                            ui.label(n.to_string());
+                            if ui.add_enabled(n < 8, egui::Button::new("+")).clicked() {
+                                resize = Some(with(n + 1));
+                            }
+                        }
+                        _ => {}
+                    }
+                    if ui.button("Borrar").clicked() {
+                        delete = true;
+                    }
+                    if let Some(kind) = resize {
+                        x.kind = kind;
+                    }
+                }
+                if resize.is_some() {
+                    c.prune();
+                }
+                if delete {
+                    c.remove(id);
+                    self.sel = None;
+                }
+            });
+        });
+
+        if self.show_wave
+            && let Some(sim) = &self.sim
+            && !sim.traces.is_empty()
+        {
+            egui::Panel::bottom("circ_wave").resizable(true).default_size(150.0).frame(egui::Frame::new().fill(pal.panel).inner_margin(6)).show(
+                ui,
+                |ui| {
+                    waves(ui, pal, sim);
+                },
+            );
+        }
+
+        if side {
+            egui::Panel::left("circ_parts").resizable(true).default_size(210.0).frame(egui::Frame::new().fill(pal.panel).inner_margin(6)).show(
+                ui,
+                |ui| {
+                    ui.label(RichText::new("Componentes").strong());
+                    self.picker(ui, c, full);
+                },
+            );
+        } else if self.picker_open {
+            let mut open = true;
+            egui::Window::new("Componentes").open(&mut open).collapsible(false).default_size([320.0, 420.0]).show(ui.ctx(), |ui| {
+                self.picker(ui, c, full);
+            });
+            self.picker_open &= open;
+        }
+
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.canvas)).show(ui, |ui| self.sheet(ui, c, env));
+        self.windows(ui.ctx(), project, env);
+    }
+
+    fn sheet(&mut self, ui: &mut egui::Ui, c: &mut Circuit, env: &mut Env) {
+        let pal = env.pal;
+        let rect = ui.available_rect_before_wrap();
+        let bg = ui.interact(rect, ui.scope_id().with("circ_bg"), Sense::click_and_drag());
+        if self.fit && !c.comps.is_empty() {
+            let mut content = Rect::NOTHING;
+            for x in &c.comps {
+                let o = origin(x);
+                content = content.union(Rect::from_min_size(Pos2::new(o[0], o[1]), size(&x.kind)));
+            }
+            self.view.fit(rect, content.expand(30.0));
+        }
+        self.fit = false;
+        self.view.handle_zoom(ui, rect);
+        if bg.dragged() {
+            self.view.pan += bg.drag_delta();
+        }
+        if bg.clicked() {
+            self.sel = None;
+            self.wire_from = None;
+        }
+        let painter = ui.painter_at(rect);
+        view::grid(&painter, rect, &self.view, pal.grid, env.skin == Skin::Banco);
+        let z = self.view.zoom;
+        let view = self.view;
+        let to = |p: [f32; 2]| view.screen(rect.min, p);
+        let index = |id: u32| c.comps.iter().position(|x| x.id == id);
+        let sim = self.sim.as_ref();
+        let value = |from: (u32, u8)| index(from.0).zip(sim).is_some_and(|(i, s)| s.output(i, from.1 as usize));
+
+        // Wires, each along its way around the parts; worked out again only when something moved.
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for x in &c.comps {
+            (x.id, format!("{:?}", x.kind), cell(origin(x))).hash(&mut h);
+        }
+        for w in &c.wires {
+            (w.from, w.to).hash(&mut h);
+        }
+        let layout = h.finish();
+        if self.routed.as_ref().is_none_or(|r| r.0 != layout) {
+            self.routed = Some((layout, routes(c)));
+        }
+        let empty = Routed::default();
+        let routed = self.routed.as_ref().map(|r| &r.1).unwrap_or(&empty);
+        let wire_stroke = |on: bool| Stroke::new(if on { 2.6 } else { 1.8 } * z.max(0.6), if on { pal.wire_on } else { pal.wire });
+        let spot = |cell: route::Cell| to([cell.0 as f32 * GRID, cell.1 as f32 * GRID]);
+        // Those at 1 are drawn last, on top.
+        for pass in [false, true] {
+            for (wi, w) in c.wires.iter().enumerate() {
+                let (Some(a), Some(b)) = (c.comp(w.from.0), c.comp(w.to.0)) else { continue };
+                let on = value(w.from);
+                if on != pass {
+                    continue;
+                }
+                let points: Vec<Pos2> = match routed.paths.get(wi).filter(|p| p.len() >= 2) {
+                    Some(path) => path.iter().map(|p| spot(*p)).collect(),
+                    None => {
+                        // No way found (parts on top of each other): the short way.
+                        let (p, q) = (to(out_pos(a, w.from.1 as usize)), to(in_pos(b, w.to.1 as usize)));
+                        let mx = (p.x + q.x) / 2.0;
+                        vec![p, Pos2::new(mx, p.y), Pos2::new(mx, q.y), q]
+                    }
+                };
+                painter.add(egui::Shape::line(points, wire_stroke(on)));
+            }
+        }
+        for (wi, at) in &routed.joints {
+            let on = c.wires.get(*wi as usize).is_some_and(|w| value(w.from));
+            painter.circle_filled(spot(*at), 4.2 * z.max(0.6), wire_stroke(on).color);
+        }
+
+        // Parts.
+        let mut toggled = None;
+        for i in 0..c.comps.len() {
+            let x = &c.comps[i];
+            let body = Rect::from_min_size(to(origin(x)), size(&x.kind) * z);
+            let resp = ui.interact(body, ui.scope_id().with(("comp", x.id)), Sense::click_and_drag());
+            let selected = self.sel == Some(x.id);
+            draw_part(&painter, pal, x, body, z, selected, sim.map(|s| (s, i)));
+            if resp.dragged() {
+                let d = resp.drag_delta() / z;
+                let x = &mut c.comps[i];
+                x.pos[0] += d.x;
+                x.pos[1] += d.y;
+            }
+            if resp.drag_stopped() {
+                let x = &mut c.comps[i];
+                x.pos = [(x.pos[0] / 10.0).round() * 10.0, (x.pos[1] / 10.0).round() * 10.0];
+            }
+            if resp.clicked() {
+                self.sel = Some(c.comps[i].id);
+                if c.comps[i].kind == Kind::Switch {
+                    toggled = Some(i);
+                }
+            }
+        }
+        if let Some(i) = toggled {
+            c.comps[i].on = !c.comps[i].on;
+        }
+
+        // Pins, on top of the parts so they take the touch.
+        let reach = if env.touch { 15.0 } else { 9.0 };
+        let mut connect = None;
+        let mut cut = None;
+        let pointer = ui.input(|i| i.pointer.latest_pos());
+        for x in &c.comps {
+            for (pin, _) in x.kind.outputs().iter().enumerate() {
+                let p = to(out_pos(x, pin));
+                let me = (x.id, pin as u8);
+                let resp =
+                    ui.interact(Rect::from_center_size(p, Vec2::splat(2.0 * reach)), ui.scope_id().with(("out", x.id, pin)), Sense::click_and_drag());
+                let active = self.wire_from == Some(me);
+                painter.circle_filled(p, if active { 6.0 } else { 3.5 } * z.max(0.7), if active { pal.accent } else { pal.part });
+                if resp.clicked() || resp.drag_started() {
+                    self.wire_from = if active && resp.clicked() { None } else { Some(me) };
+                }
+                // Dragged from the output and let go over an input.
+                if resp.drag_stopped()
+                    && let Some(at) = pointer
+                {
+                    let target = c
+                        .comps
+                        .iter()
+                        .flat_map(|y| (0..y.kind.inputs().len()).map(move |ip| (y.id, ip)))
+                        .find(|(yid, ip)| c.comp(*yid).is_some_and(|y| to(in_pos(y, *ip)).distance(at) < reach + 6.0));
+                    if let Some((yid, ip)) = target {
+                        connect = Some((me, (yid, ip as u8)));
+                    }
+                    self.wire_from = None;
+                }
+            }
+            for (pin, _) in x.kind.inputs().iter().enumerate() {
+                let p = to(in_pos(x, pin));
+                let me = (x.id, pin as u8);
+                let resp = ui.interact(Rect::from_center_size(p, Vec2::splat(2.0 * reach)), ui.scope_id().with(("in", x.id, pin)), Sense::click());
+                painter.circle_filled(p, 3.5 * z.max(0.7), pal.part);
+                if self.wire_from.is_some() {
+                    painter.circle_stroke(p, 7.0 * z.max(0.7), Stroke::new(1.5, pal.accent));
+                }
+                if resp.clicked() {
+                    match self.wire_from {
+                        Some(from) => connect = Some((from, me)),
+                        None => cut = Some(me),
+                    }
+                }
+            }
+        }
+        if let (Some(from), Some(at)) = (self.wire_from, pointer)
+            && let Some(a) = c.comp(from.0)
+            && rect.contains(at)
+        {
+            painter.line_segment([to(out_pos(a, from.1 as usize)), at], Stroke::new(1.5, pal.accent));
+            ui.ctx().request_repaint();
+        }
+        if let Some((from, target)) = connect {
+            c.connect(from, target);
+            self.wire_from = None;
+        }
+        if let Some(target) = cut {
+            c.wires.retain(|w| w.to != target);
+        }
+        if c.comps.is_empty() {
+            painter.text(rect.center(), Align2::CENTER_CENTER, "Añade componentes, o abre un ejemplo.", FontId::proportional(16.0), pal.dim);
+        }
+    }
+
+    fn windows(&mut self, ctx: &egui::Context, project: &mut Project, env: &mut Env) {
+        let pal = env.pal;
+        if let Some(result) = &self.table {
+            let mut open = true;
+            let mut to_kmap = None;
+            egui::Window::new("Tabla de verdad").open(&mut open).collapsible(false).show(ctx, |ui| match result {
+                Err(e) => {
+                    ui.colored_label(pal.error, format!("No se puede: {e}."));
+                }
+                Ok(t) => {
+                    egui::ScrollArea::both().max_height(360.0).show(ui, |ui| {
+                        egui::Grid::new("tt").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                            for name in &t.inputs {
+                                ui.label(RichText::new(name).strong());
+                            }
+                            ui.label("|");
+                            for name in &t.outputs {
+                                ui.label(RichText::new(name).strong().color(pal.accent));
+                            }
+                            ui.end_row();
+                            for (m, row) in t.rows.iter().enumerate() {
+                                for ch in logic::bits_text(m as u32, t.inputs.len()).chars() {
+                                    ui.monospace(ch.to_string());
+                                }
+                                ui.label("|");
+                                for v in row {
+                                    ui.label(RichText::new(if *v { "1" } else { "0" }).monospace().color(pal.accent));
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    });
+                    if (2..=6).contains(&t.inputs.len()) {
+                        ui.separator();
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Simplificar en Karnaugh:");
+                            for (o, name) in t.outputs.iter().enumerate() {
+                                if ui.button(name).clicked() {
+                                    to_kmap = Some(KmapDoc {
+                                        vars: t.inputs.clone(),
+                                        cells: t.rows.iter().map(|r| if r[o] { Val::One } else { Val::Zero }).collect(),
+                                    });
+                                }
+                            }
+                        });
+                    }
+                }
+            });
+            if let Some(k) = to_kmap {
+                project.kmap = k;
+                *env.goto = Some(Tool::Kmap);
+                open = false;
+            }
+            if !open {
+                self.table = None;
+            }
+        }
+        if let Some(id) = self.mem_edit {
+            let mut open = true;
+            let index = project.circuit.comps.iter().position(|x| x.id == id);
+            let now: Vec<u32> = index.zip(self.sim.as_ref()).map(|(i, s)| s.ram_words(i).to_vec()).unwrap_or_default();
+            if let Some(x) = project.circuit.comp_mut(id)
+                && let Some((addr, data)) = x.kind.memory()
+            {
+                let ram = matches!(x.kind, Kind::Ram { .. });
+                x.mem.resize(1 << addr, 0);
+                egui::Window::new(format!("Contenido de {}", x.kind.title())).open(&mut open).collapsible(false).show(ctx, |ui| {
+                    ui.label(
+                        RichText::new(if ram {
+                            "Valores con los que arranca la RAM (cambiarlos reinicia la simulación)."
+                        } else {
+                            "Una palabra por dirección."
+                        })
+                        .color(pal.dim)
+                        .small(),
+                    );
+                    egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                        egui::Grid::new("mem").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                            ui.label(RichText::new("Dirección").strong());
+                            ui.label(RichText::new("Valor").strong());
+                            ui.label(RichText::new("Binario").strong());
+                            if ram {
+                                ui.label(RichText::new("Ahora").strong());
+                            }
+                            ui.end_row();
+                            for a in 0..x.mem.len() {
+                                ui.monospace(logic::bits_text(a as u32, addr as usize));
+                                ui.add(egui::DragValue::new(&mut x.mem[a]).range(0..=(1u32 << data) - 1));
+                                ui.monospace(logic::bits_text(x.mem[a], data as usize));
+                                if ram {
+                                    ui.monospace(now.get(a).map(|v| logic::bits_text(*v, data as usize)).unwrap_or_default());
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    });
+                    if ui.button("Todo a 0").clicked() {
+                        x.mem.fill(0);
+                    }
+                });
+            } else {
+                open = false;
+            }
+            if !open {
+                self.mem_edit = None;
+            }
+        }
+    }
+}
+
+/// The recorded signals, newest at the right.
+fn waves(ui: &mut egui::Ui, pal: &Palette, sim: &Sim) {
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let (row, name_w, step) = (26.0, 64.0, 14.0);
+        let width = ui.available_width();
+        let (resp, painter) = ui.allocate_painter(Vec2::new(width, row * sim.traces.len() as f32 + 4.0), Sense::hover());
+        let fit = ((width - name_w - 8.0) / step).floor().max(1.0) as usize;
+        for (k, t) in sim.traces.iter().enumerate() {
+            let top = resp.rect.min.y + k as f32 * row;
+            let (hi, lo) = (top + 5.0, top + row - 5.0);
+            painter.text(Pos2::new(resp.rect.min.x + 2.0, top + row / 2.0), Align2::LEFT_CENTER, &t.name, FontId::proportional(13.0), pal.text);
+            let x0 = resp.rect.min.x + name_w;
+            painter.line_segment([Pos2::new(x0, lo), Pos2::new(resp.rect.max.x, lo)], Stroke::new(0.5, pal.grid));
+            let shown = &t.samples[t.samples.len().saturating_sub(fit)..];
+            let mut points = Vec::with_capacity(shown.len() * 2);
+            for (i, v) in shown.iter().enumerate() {
+                let y = if *v { hi } else { lo };
+                points.push(Pos2::new(x0 + i as f32 * step, y));
+                points.push(Pos2::new(x0 + (i + 1) as f32 * step, y));
+            }
+            let color = crate::theme::SERIES[k % crate::theme::SERIES.len()];
+            painter.add(egui::Shape::line(points, Stroke::new(2.0, color)));
+        }
+    });
+}
+
+fn draw_part(painter: &egui::Painter, pal: &Palette, x: &Comp, body: Rect, z: f32, selected: bool, sim: Option<(&Sim, usize)>) {
+    let line = Stroke::new(if selected { 2.6 } else { 1.7 } * z.max(0.6), if selected { pal.accent } else { pal.part });
+    let font = FontId::proportional(13.0 * z.max(0.7));
+    let small = FontId::proportional(10.0 * z.max(0.75));
+    let radius = pal.rounding as f32 * 0.6;
+    let out = |pin: usize| sim.is_some_and(|(s, i)| s.output(i, pin));
+    let input = |pin: usize| sim.is_some_and(|(s, i)| s.input(i, pin));
+    let (c, l, r, t, b) = (body.center(), body.min.x, body.max.x, body.min.y, body.max.y);
+    let boxed = |text: &str, fill: Color32| {
+        painter.rect_filled(body, radius, fill);
+        painter.rect_stroke(body, radius, line, egui::StrokeKind::Middle);
+        painter.text(c, Align2::CENTER_CENTER, text, font.clone(), pal.text);
+    };
+    match x.kind {
+        Kind::Switch => {
+            let on = x.on;
+            boxed(if on { "1" } else { "0" }, if on { pal.wire_on.gamma_multiply(0.35) } else { pal.part_fill });
+        }
+        Kind::Zero => boxed("0", pal.part_fill),
+        Kind::One => boxed("1", pal.part_fill),
+        Kind::Clock => {
+            boxed("", if out(0) { pal.wire_on.gamma_multiply(0.35) } else { pal.part_fill });
+            let (w, h) = (body.width() * 0.16, body.height() * 0.22);
+            let pts = vec![
+                Pos2::new(c.x - 2.0 * w, c.y + h),
+                Pos2::new(c.x - w, c.y + h),
+                Pos2::new(c.x - w, c.y - h),
+                Pos2::new(c.x, c.y - h),
+                Pos2::new(c.x, c.y + h),
+                Pos2::new(c.x + w, c.y + h),
+                Pos2::new(c.x + w, c.y - h),
+                Pos2::new(c.x + 2.0 * w, c.y - h),
+            ];
+            painter.add(egui::Shape::line(pts, Stroke::new(1.6 * z.max(0.6), pal.text)));
+        }
+        Kind::Led => {
+            let on = input(0);
+            painter.circle_filled(c, body.width() / 2.0, if on { pal.wire_on } else { pal.part_fill });
+            painter.circle_stroke(c, body.width() / 2.0, line);
+        }
+        Kind::Seg7 => {
+            painter.rect_filled(body, radius, Color32::from_rgb(0x1c, 0x1c, 0x1c));
+            painter.rect_stroke(body, radius, line, egui::StrokeKind::Middle);
+            let digit = (0..4).fold(0usize, |acc, p| acc << 1 | input(p) as usize);
+            let lit = SEGMENTS[digit];
+            let (x0, x1) = (body.min.x + body.width() * 0.28, body.max.x - body.width() * 0.28);
+            let (y0, y1, y2) = (body.min.y + body.height() * 0.16, c.y, body.max.y - body.height() * 0.16);
+            let seg = |name: char, a: Pos2, bb: Pos2| {
+                let color = if lit.contains(name) { Color32::from_rgb(0xff, 0x38, 0x28) } else { Color32::from_rgb(0x3a, 0x20, 0x20) };
+                painter.line_segment([a, bb], Stroke::new(5.0 * z, color));
+            };
+            seg('a', Pos2::new(x0, y0), Pos2::new(x1, y0));
+            seg('b', Pos2::new(x1, y0), Pos2::new(x1, y1));
+            seg('c', Pos2::new(x1, y1), Pos2::new(x1, y2));
+            seg('d', Pos2::new(x0, y2), Pos2::new(x1, y2));
+            seg('e', Pos2::new(x0, y1), Pos2::new(x0, y2));
+            seg('f', Pos2::new(x0, y0), Pos2::new(x0, y1));
+            seg('g', Pos2::new(x0, y1), Pos2::new(x1, y1));
+        }
+        Kind::Not | Kind::Buf => {
+            let tip = if x.kind == Kind::Not { r - 9.0 * z } else { r };
+            painter.add(egui::Shape::convex_polygon(vec![Pos2::new(l, t), Pos2::new(tip, c.y), Pos2::new(l, b)], pal.part_fill, line));
+            if x.kind == Kind::Not {
+                painter.circle_filled(Pos2::new(r - 4.5 * z, c.y), 4.5 * z, pal.part_fill);
+                painter.circle_stroke(Pos2::new(r - 4.5 * z, c.y), 4.5 * z, line);
+            }
+        }
+        k if is_gate(&k) => {
+            let bubble = k.negated();
+            let tip = if bubble { r - 9.0 * z } else { r };
+            let h = body.height();
+            let mut pts: Vec<Pos2> = Vec::new();
+            let steps = 14;
+            if matches!(k, Kind::And(_) | Kind::Nand(_)) {
+                // Flat back, round front.
+                let flat = tip - h / 2.0;
+                pts.push(Pos2::new(l, t));
+                for s in 0..=steps {
+                    let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * s as f32 / steps as f32;
+                    pts.push(Pos2::new(flat.max(l) + (tip - flat.max(l)) * a.cos(), c.y + h / 2.0 * a.sin()));
+                }
+                pts.push(Pos2::new(l, b));
+                painter.add(egui::Shape::convex_polygon(pts, pal.part_fill, line));
+            } else {
+                // Curved back, pointed front.
+                let back = 9.0 * z;
+                let quad = |p0: Pos2, p1: Pos2, p2: Pos2, s: f32| {
+                    let u = 1.0 - s;
+                    Pos2::new(u * u * p0.x + 2.0 * u * s * p1.x + s * s * p2.x, u * u * p0.y + 2.0 * u * s * p1.y + s * s * p2.y)
+                };
+                for s in 0..=steps {
+                    pts.push(quad(Pos2::new(l, t), Pos2::new(l + (tip - l) * 0.62, t), Pos2::new(tip, c.y), s as f32 / steps as f32));
+                }
+                for s in 1..=steps {
+                    pts.push(quad(Pos2::new(tip, c.y), Pos2::new(l + (tip - l) * 0.62, b), Pos2::new(l, b), s as f32 / steps as f32));
+                }
+                let back_curve: Vec<Pos2> =
+                    (0..=steps).map(|s| quad(Pos2::new(l, b), Pos2::new(l + 2.0 * back, c.y), Pos2::new(l, t), s as f32 / steps as f32)).collect();
+                pts.extend(back_curve.iter().skip(1));
+                painter.add(egui::Shape::closed_line(pts, line));
+                // The inputs reach the curved back.
+                let n = k.inputs().len();
+                for i in 0..n {
+                    let y = t + pin_y(i, n, h, 20.0 * z);
+                    let rel = (y - c.y) / (h / 2.0);
+                    painter.line_segment([Pos2::new(l, y), Pos2::new(l + back * (1.0 - rel * rel), y)], Stroke::new(1.2 * z.max(0.6), pal.part));
+                }
+                if matches!(k, Kind::Xor(_) | Kind::Xnor(_)) {
+                    let shifted: Vec<Pos2> = back_curve.iter().map(|p| *p - Vec2::new(6.0 * z, 0.0)).collect();
+                    painter.add(egui::Shape::line(shifted, line));
+                }
+            }
+            if bubble {
+                painter.circle_filled(Pos2::new(r - 4.5 * z, c.y), 4.5 * z, pal.part_fill);
+                painter.circle_stroke(Pos2::new(r - 4.5 * z, c.y), 4.5 * z, line);
+            }
+        }
+        k => {
+            painter.rect_filled(body, radius, pal.part_fill);
+            painter.rect_stroke(body, radius, line, egui::StrokeKind::Middle);
+            painter.text(Pos2::new(c.x, t + 3.0 * z), Align2::CENTER_TOP, k.short(), font.clone(), pal.text);
+            let ins = k.inputs();
+            for (i, name) in ins.iter().enumerate() {
+                let y = t + pin_y(i, ins.len(), body.height(), 20.0 * z);
+                if name == "CLK" {
+                    // The little triangle of an edge-triggered input.
+                    painter.add(egui::Shape::line(
+                        vec![Pos2::new(l, y - 5.0 * z), Pos2::new(l + 7.0 * z, y), Pos2::new(l, y + 5.0 * z)],
+                        Stroke::new(1.2, pal.part),
+                    ));
+                } else {
+                    painter.text(Pos2::new(l + 5.0 * z, y), Align2::LEFT_CENTER, name, small.clone(), pal.dim);
+                }
+            }
+            let outs = k.outputs();
+            for (i, name) in outs.iter().enumerate() {
+                let y = t + pin_y(i, outs.len(), body.height(), 20.0 * z);
+                painter.text(Pos2::new(r - 5.0 * z, y), Align2::RIGHT_CENTER, name, small.clone(), pal.dim);
+            }
+            // What it holds, for the parts where a number says it best.
+            if let (Kind::Counter(_) | Kind::Register(_), Some((s, i))) = (k, sim) {
+                painter.text(Pos2::new(c.x, b - 3.0 * z), Align2::CENTER_BOTTOM, s.state(i).to_string(), font.clone(), pal.accent);
+            }
+        }
+    }
+    if !x.label.is_empty() {
+        painter.text(Pos2::new(c.x, t - 3.0), Align2::CENTER_BOTTOM, &x.label, small, pal.text);
+    }
+}

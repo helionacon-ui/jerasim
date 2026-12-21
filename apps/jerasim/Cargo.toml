@@ -1,0 +1,39 @@
+[package]
+name = "jerasim"
+description = "JeraSim for Android phones and tablets: logic circuits, Karnaugh maps and Moore/Mealy machines"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# The workspace forbids unsafe code; Android's entry point needs `#[unsafe(no_mangle)]`, so this
+# crate denies it instead and allows it where JNI needs it.
+[lints.rust]
+unsafe_code = "deny"
+
+[lib]
+# cdylib: the libjerasim.so the APK's NativeActivity loads; rlib: the desktop preview and tests.
+crate-type = ["cdylib", "rlib"]
+name = "jerasim"
+
+[[bin]]
+name = "jerasim-preview"
+path = "src/preview.rs"
+
+[dependencies]
+jerasim-engine = { workspace = true }
+egui = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { workspace = true, features = ["default_fonts", "glow", "android-native-activity", "persistence"] }
+android_logger = "0.15"
+winit = { version = "0.30", default-features = false, features = ["android-native-activity", "rwh_06"] }
+jni = "0.21"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { workspace = true, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
+env_logger = { version = "0.11", default-features = false, features = ["auto-color"] }

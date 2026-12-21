@@ -1,0 +1,12 @@
+# Phone, upright: the choice of look, the circuit page, a switch flipped, lying down and back.
+shot elegir
+tap 0.50 0.37
+sleep 2
+shot circuito
+tap 0.17 0.42
+sleep 1
+shot interruptor
+rotate 1
+shot apaisado
+rotate 0
+shot vertical-de-vuelta

@@ -1,0 +1,19 @@
+# Tablet, lying down: the choice of look, each page of the workbench look, then the classic one.
+shot elegir
+tap 0.30 0.42
+sleep 2
+shot circuito
+tap 0.14 0.07
+sleep 2
+shot estados
+tap 0.23 0.07
+sleep 2
+shot karnaugh
+tap 0.55 0.025
+sleep 2
+tap 0.70 0.42
+sleep 2
+shot clasico
+rotate 0
+shot vertical
+rotate 1
