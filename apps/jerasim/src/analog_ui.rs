@@ -31,6 +31,8 @@ pub struct AnalogUi {
     routed: Option<(u64, Routed)>,
     output: Option<Result<Output, String>>,
     picker_open: bool,
+    /// What is typed to find a part by its name.
+    search: String,
     plot_view: PlotView,
     /// The oscilloscope whose screen is open.
     scope: Option<u32>,
@@ -58,6 +60,7 @@ impl Default for AnalogUi {
             routed: None,
             output: None,
             picker_open: false,
+            search: String::new(),
             plot_view: PlotView::default(),
             scope: None,
             live: false,
@@ -176,7 +179,20 @@ impl AnalogUi {
     }
 
     fn picker(&mut self, ui: &mut egui::Ui, s: &mut Schematic, blocks: &[jerasim_engine::circuit::Block], rect: Rect) {
+        ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Buscar pieza…").desired_width(f32::INFINITY));
+        let wanted = crate::plain(&self.search);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            if !wanted.is_empty() {
+                // Every part whose name has what was typed, whatever its family.
+                ui.horizontal_wrapped(|ui| {
+                    for k in PartKind::ALL.iter().flat_map(|f| f.1.iter()).filter(|k| crate::plain(k.title()).contains(&wanted)) {
+                        if ui.button(k.title()).clicked() {
+                            self.add(s, *k, rect);
+                        }
+                    }
+                });
+                return;
+            }
             if !blocks.is_empty() {
                 // The blocks saved in the Circuito page work here too, as digital parts.
                 egui::CollapsingHeader::new("Mis bloques digitales").default_open(true).show(ui, |ui| {
@@ -456,6 +472,11 @@ impl AnalogUi {
                     }
                     if ui.button("Girar").clicked() {
                         p.rot = (p.rot + 1) % 4;
+                    }
+                    if !p.kind.pins().is_empty()
+                        && ui.button("Espejo").on_hover_text("La misma pieza vista en un espejo: lo de la izquierda pasa a la derecha").clicked()
+                    {
+                        p.flip = !p.flip;
                     }
                     duplicate = ui.button("Duplicar").clicked();
                     if ui.button("Copiar").clicked() {
@@ -1617,6 +1638,15 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
             painter.text(m(40.0, 19.0), Align2::CENTER_CENTER, shown, FontId::monospace(10.0 * z.max(0.75)), LCD);
             text(20.0, 42.0, "V+");
             text(60.0, 42.0, "V-");
+        }
+        K::Vthree => {
+            for (y, name) in [(10.0, "R"), (30.0, "S"), (50.0, "T"), (70.0, "N")] {
+                line(&[(44.0, y), (60.0, y)]);
+                text(50.0, y - 6.0, name);
+            }
+            case(0.0, 0.0, 44.0, 80.0);
+            circle(22.0, 40.0, 16.0);
+            text(22.0, 40.0, "3~");
         }
         K::GateNot | K::Schmitt => {
             line(&[(0.0, 10.0), (14.0, 10.0)]);

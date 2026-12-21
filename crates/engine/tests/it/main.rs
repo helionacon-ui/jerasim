@@ -1534,3 +1534,75 @@ fn exercises_correct_themselves() {
     assert_eq!(check("0.5", right[0], 0.02), Some(false));
     assert_eq!(check("cinco", right[0], 0.02), None);
 }
+
+#[test]
+fn a_minimal_function_becomes_a_circuit_that_gives_the_same_table() {
+    // For maps of 2 to 5 variables with every kind of cell, both ways of writing the answer
+    // give a circuit whose truth table is the map (wherever the map says 0 or 1).
+    for n in 2..=5usize {
+        for seed in 0..6u32 {
+            let cells: Vec<Val> = (0..1u32 << n)
+                .map(|m| match (m.wrapping_mul(2_654_435_761).wrapping_add(seed * 97) >> 13) % 5 {
+                    0 | 1 => Val::One,
+                    2 => Val::X,
+                    _ => Val::Zero,
+                })
+                .collect();
+            let vars: Vec<String> = (0..n).map(|i| ((b'A' + i as u8) as char).to_string()).collect();
+            let (ones, zeros, dc) = logic::split(&cells);
+            for pos in [false, true] {
+                let groups = logic::minimize(n, if pos { &zeros } else { &ones }, &dc);
+                let circuit = logic::two_level(&vars, &groups, pos);
+                let table = truth_table(&circuit).unwrap();
+                for (m, row) in table.rows.iter().enumerate() {
+                    match cells[m] {
+                        Val::One => assert!(row[0], "n={n} seed={seed} pos={pos} m={m}"),
+                        Val::Zero => assert!(!row[0], "n={n} seed={seed} pos={pos} m={m}"),
+                        Val::X => {}
+                    }
+                }
+            }
+        }
+    }
+    // The constants: a map of all 0s and one of all 1s.
+    let vars = vec!["A".to_string(), "B".to_string()];
+    assert!(truth_table(&logic::two_level(&vars, &[], false)).unwrap().rows.iter().all(|r| !r[0]));
+    let all = logic::minimize(2, &[0, 1, 2, 3], &[]);
+    assert!(truth_table(&logic::two_level(&vars, &all, false)).unwrap().rows.iter().all(|r| r[0]));
+}
+
+#[test]
+fn three_phases_are_a_third_of_a_turn_apart() {
+    use jerasim_engine::schematic::PartKind as K;
+    // Balanced star: 398 V between lines (√3 times 230 V) and no current in the neutral.
+    let s = analog("Trifásica: carga en estrella");
+    let out = s.run().unwrap();
+    let reading = |kind: K| {
+        let id = s.parts.iter().find(|p| p.kind == kind).unwrap().id;
+        s.readings(&out).into_iter().find(|r| r.part == id).unwrap().main
+    };
+    let number = |text: &str| text.split(' ').next().unwrap().parse::<f64>().unwrap();
+    assert!((number(&reading(K::Multimeter)) - 398.4).abs() < 2.0, "{}", reading(K::Multimeter));
+    let (_, neutral) = trace(&out, "I(A1)");
+    assert!(neutral.iter().all(|i| i.abs() < 1e-6));
+    let (x, r) = trace(&out, "V(R)");
+    let (_, t) = trace(&out, "V(T)");
+    let (_, sp) = trace(&out, "V(S)");
+    // A twelfth of a period in (30°): R and T are at half their peak and S at its lowest.
+    let k = x.iter().position(|v| *v >= 20e-3 / 12.0).unwrap();
+    assert!((sp[k] + 325.27).abs() < 1.0 && (r[k] - 162.6).abs() < 3.0 && (t[k] - 162.6).abs() < 3.0, "{} {} {}", r[k], sp[k], t[k]);
+    // RL star: one phase takes 264.5 W with a power factor of 0.707.
+    let s = analog("Potencia trifásica");
+    let out = s.run().unwrap();
+    let w = s.readings(&out).into_iter().next().unwrap();
+    assert!((number(&w.main) - 264.5).abs() < 2.0 && w.more[1] == "fp = 0.707", "{} {:?}", w.main, w.more);
+    // A sine source with a phase of 90° starts at its peak.
+    let mut one = jerasim_engine::schematic::Schematic::default();
+    let (v, g, p) = (one.add(K::Vsine, [0.0, 0.0]), one.add(K::Ground, [0.0, 0.0]), one.add(K::Probe, [0.0, 0.0]));
+    one.part_mut(p).unwrap().label = "a".into();
+    one.part_mut(v).unwrap().params = vec!["2".into(), "1k".into(), "0".into(), "90".into()];
+    one.connect((v, 0), (p, 0));
+    one.connect((v, 1), (g, 0));
+    let Output::Op { lines, .. } = one.run().unwrap() else { panic!() };
+    assert_eq!(lines[0].1, "2 V");
+}

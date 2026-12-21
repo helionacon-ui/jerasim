@@ -15,6 +15,8 @@ use std::hash::{Hash, Hasher};
 type MakeBus = fn(u8) -> Kind;
 
 pub struct CircuitUi {
+    /// What is typed to find a part by its name.
+    search: String,
     /// What to do with one of the project's blocks: (which, 0 open on the sheet, 1 delete).
     block_act: Option<(usize, u8)>,
     view: View,
@@ -42,6 +44,7 @@ pub struct CircuitUi {
 impl Default for CircuitUi {
     fn default() -> Self {
         CircuitUi {
+            search: String::new(),
             block_act: None,
             view: View::default(),
             sel: Vec::new(),
@@ -267,7 +270,19 @@ impl CircuitUi {
     }
 
     fn picker(&mut self, ui: &mut egui::Ui, c: &mut Circuit, blocks: &[Block], rect: Rect) {
+        ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Buscar pieza…").desired_width(f32::INFINITY));
+        let wanted = crate::plain(&self.search);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            if !wanted.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    for k in families().into_iter().flat_map(|f| f.1).filter(|k| crate::plain(&k.title()).contains(&wanted)) {
+                        if ui.button(k.title()).clicked() {
+                            self.add(c, k, rect);
+                        }
+                    }
+                });
+                return;
+            }
             if !blocks.is_empty() {
                 egui::CollapsingHeader::new("Mis bloques").default_open(true).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {

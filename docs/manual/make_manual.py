@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 1.6 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 1.7 · digital y analógica")
 
 
 def page(c, doc):
@@ -232,6 +232,8 @@ steps(["Elige el número de variables (de 2 a 6) y, si quieres, sus nombres. Con
        "O escribe la función y pulsa <b>Rellenar el mapa</b>.",
        "Debajo aparecen la función mínima, la forma canónica y los grupos uno a uno, con su color, sus casillas y el término que da cada uno.",
        "<b>Agrupar ceros</b> da el producto de sumas en vez de la suma de productos."])
+pic("kmap_circuito", "«Montar circuito» con la función del mapa anterior: B'D' + C + BD + A, con sus inversores, sus puertas y el LED.", 0.85)
+P("<b>Montar circuito</b>, junto a la función, la lleva a la pestaña Circuito ya montada en dos niveles: un interruptor por variable, un inversor por cada variable negada, una puerta por grupo y otra que los une. Con «Agrupar ceros» monta el producto de sumas. «Tabla de verdad» en esa pestaña comprueba que da lo mismo que el mapa, y «Deshacer» devuelve lo que había.")
 table([["Operación", "Se escribe", "Ejemplo"],
        ["Negación", "A'   o   !A", "A'B"],
        ["Producto (AND)", "AB   o   A·B   o   A*B", "AB'C"],
@@ -245,7 +247,8 @@ P("Para circuitos con resistencias, condensadores, bobinas, fuentes, diodos, tra
 pic("an_amp", "Un amplificador en emisor común: 10 mV de entrada (azul) y la salida amplificada e invertida (naranja).")
 H2("Dibujar el esquema")
 steps(["Pulsa una pieza de la lista (en móvil, antes <b>+ Componente</b>) y arrástrala a su sitio.",
-       "Tócala para seleccionarla: abajo se cambian su nombre y sus valores, se gira con <b>Girar</b> y se borra.",
+       "Si no la encuentras, escribe parte de su nombre en <b>Buscar pieza</b>, arriba de la lista: «555», «zener», «sonda»… (también en la pestaña Circuito).",
+       "Tócala para seleccionarla: abajo se cambian su nombre y sus valores, se gira con <b>Girar</b>, se le da la vuelta con <b>Espejo</b> (izquierda por derecha) y se borra.",
        "Para unir, toca un terminal y luego otro (o arrastra de uno a otro). Los cables se trazan solos; un punto gordo es una unión.",
        "Para quitar los cables de un terminal, tócalo dos veces. <b>Quitar cables</b> quita todos los de la pieza.",
        "Pon siempre una <b>Tierra</b> unida al circuito: es el punto de 0 V. Sin ella no se puede simular.",
@@ -291,6 +294,10 @@ H2("Pasos del cálculo")
 pic("an_pasos", "El método de nudos escrito: una ecuación por nudo, la de la fuente y la solución.", 0.9)
 P("En el resultado de <b>Punto de trabajo</b>, el botón <b>Pasos del cálculo</b> escribe el sistema de ecuaciones que resuelve la app, para compararlo con el tuyo: una línea por nudo (suma de conductancias propias por su tensión, menos las compartidas por las de los nudos vecinos, igual a la corriente que entra), una línea por cada fuente de tensión y la solución. Las conductancias van en mS y las corrientes en mA.")
 P("Solo se escriben para circuitos de resistencias y fuentes de continua (también las controladas), de hasta 8 incógnitas. Pon nombre a los nudos con sondas o etiquetas para que las ecuaciones se lean bien.", note)
+H2("Trifásica")
+pic("an_trifasica", "Tres fases de 230 V sobre una estrella equilibrada de 100 Ω: 398 V entre líneas y ninguna corriente por el neutro.", 0.9)
+P("La <b>Fuente trifásica</b> (familia Fuentes) da las fases R, S y T, cada una un tercio de periodo después de la anterior, y el neutro N. Se le pone la tensión de fase eficaz (230 V) y la frecuencia. Entre dos fases hay raíz de 3 veces más: mídelo con un multímetro en V alterna. Un vatímetro en una fase da la potencia de esa fase; en una carga equilibrada, la total es el triple.")
+P("La fuente senoidal tiene además un parámetro <b>Fase</b> en grados, para desfasar una fuente respecto a otra. Las cargas en triángulo se montan uniendo las resistencias de fase a fase.", note)
 H2("Thévenin y Norton")
 pic("an_thevenin", "Un puente visto desde sus dos puntos medios: 4,167 V detrás de 1,417 kΩ, o 2,941 mA con esa resistencia en paralelo.", 0.9)
 steps(["Pon una <b>sonda diferencial</b> entre los dos puntos desde los que quieres ver el circuito.",

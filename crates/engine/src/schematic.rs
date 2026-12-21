@@ -49,6 +49,9 @@ pub enum PartKind {
     /// Sources driven by the current that goes through their two sensing pins.
     Cccs,
     Ccvs,
+    /// A three-phase supply in star: phases R, S and T, each 120° after the one before, and
+    /// the neutral.
+    Vthree,
     /// Digital parts that live among the analog ones: they read voltages as 0 or 1.
     GateNot,
     GateAnd,
@@ -97,7 +100,7 @@ impl PartKind {
                 PartKind::Transformer,
             ],
         ),
-        ("Fuentes", &[PartKind::Vdc, PartKind::Vsine, PartKind::Vpulse, PartKind::Vtri, PartKind::Idc]),
+        ("Fuentes", &[PartKind::Vdc, PartKind::Vsine, PartKind::Vthree, PartKind::Vpulse, PartKind::Vtri, PartKind::Idc]),
         ("Fuentes controladas", &[PartKind::Vcvs, PartKind::Vccs, PartKind::Cccs, PartKind::Ccvs]),
         ("Diodos", &[PartKind::Diode, PartKind::Zener, PartKind::Led]),
         ("Transistores y amplificadores", &[PartKind::Npn, PartKind::Pnp, PartKind::Nmos, PartKind::Pmos, PartKind::OpAmp]),
@@ -172,6 +175,7 @@ impl PartKind {
             PartKind::Wattmeter => "Vatímetro",
             PartKind::Cccs => "Fuente de corriente controlada por corriente",
             PartKind::Ccvs => "Fuente de tensión controlada por corriente",
+            PartKind::Vthree => "Fuente trifásica",
             PartKind::GateNot => "Puerta NOT",
             PartKind::GateAnd => "Puerta AND",
             PartKind::GateOr => "Puerta OR",
@@ -198,7 +202,7 @@ impl PartKind {
             PartKind::Resistor => "R",
             PartKind::Capacitor => "C",
             PartKind::Inductor => "L",
-            PartKind::Vdc | PartKind::Vsine | PartKind::Vpulse | PartKind::Vtri => "V",
+            PartKind::Vdc | PartKind::Vsine | PartKind::Vpulse | PartKind::Vtri | PartKind::Vthree => "V",
             PartKind::Switch => "SW",
             PartKind::Pot => "P",
             PartKind::Transformer => "T",
@@ -270,7 +274,8 @@ impl PartKind {
             PartKind::Capacitor => &[("Capacidad (F)", "1u")],
             PartKind::Inductor => &[("Inductancia (H)", "10m")],
             PartKind::Vdc => &[("Tensión (V)", "5")],
-            PartKind::Vsine => &[("Amplitud (V)", "1"), ("Frecuencia (Hz)", "1k"), ("Continua (V)", "0")],
+            PartKind::Vsine => &[("Amplitud (V)", "1"), ("Frecuencia (Hz)", "1k"), ("Continua (V)", "0"), ("Fase (°)", "0")],
+            PartKind::Vthree => &[("Tensión de fase eficaz (V)", "230"), ("Frecuencia (Hz)", "50")],
             PartKind::Vpulse => {
                 &[("Nivel bajo (V)", "0"), ("Nivel alto (V)", "5"), ("Periodo (s)", "1m"), ("Ancho (s)", "0.5m"), ("Flancos (s)", "1u")]
             }
@@ -308,6 +313,7 @@ impl PartKind {
             }
             PartKind::Vdc | PartKind::Vsine | PartKind::Vpulse | PartKind::Vtri | PartKind::Idc => [40.0, 60.0],
             PartKind::Pot => [60.0, 40.0],
+            PartKind::Vthree => [60.0, 80.0],
             PartKind::Transformer => [60.0, 80.0],
             PartKind::Vcvs | PartKind::Vccs | PartKind::Cccs | PartKind::Ccvs => [80.0, 60.0],
             PartKind::Npn | PartKind::Pnp | PartKind::Nmos | PartKind::Pmos => [40.0, 60.0],
@@ -335,6 +341,7 @@ impl PartKind {
             PartKind::Ground => vec![p("", 20.0, 0.0, 3)],
             PartKind::Resistor | PartKind::Capacitor | PartKind::Inductor | PartKind::Switch => vec![p("1", 0.0, 10.0, 1), p("2", 60.0, 10.0, 0)],
             PartKind::Diode | PartKind::Led | PartKind::Zener => vec![p("A", 0.0, 10.0, 1), p("K", 60.0, 10.0, 0)],
+            PartKind::Vthree => vec![p("R", 60.0, 10.0, 0), p("S", 60.0, 30.0, 0), p("T", 60.0, 50.0, 0), p("N", 60.0, 70.0, 0)],
             PartKind::Pot => vec![p("1", 0.0, 10.0, 1), p("2", 60.0, 10.0, 0), p("cursor", 30.0, 40.0, 2)],
             PartKind::Transformer => vec![p("P1", 0.0, 10.0, 1), p("P2", 0.0, 70.0, 1), p("S1", 60.0, 10.0, 0), p("S2", 60.0, 70.0, 0)],
             PartKind::Vcvs | PartKind::Vccs | PartKind::Cccs | PartKind::Ccvs => {
@@ -413,6 +420,9 @@ pub struct Part {
     /// A digital block: the circuit it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub: Option<Box<crate::circuit::Circuit>>,
+    /// Drawn as in a mirror (left for right), before turning it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip: bool,
 }
 
 impl Part {
@@ -435,6 +445,7 @@ impl Part {
     /// A point of the part (given before turning) as it is turned, from the part's corner.
     pub fn turned(&self, p: [f32; 2]) -> [f32; 2] {
         let [w, h] = self.kind.size();
+        let p = if self.flip { [w - p[0], p[1]] } else { p };
         match self.rot % 4 {
             0 => p,
             1 => [h - p[1], p[0]],
@@ -445,6 +456,8 @@ impl Part {
     /// A direction (0 right, 1 left, 2 down, 3 up) as the part is turned.
     pub fn turned_dir(&self, dir: u8) -> u8 {
         const CLOCKWISE: [u8; 4] = [2, 3, 1, 0];
+        // In a mirror, right and left change places.
+        let dir = if self.flip && dir < 2 { dir ^ 1 } else { dir };
         (0..self.rot % 4).fold(dir, |d, _| CLOCKWISE[d as usize])
     }
     fn value(&self, i: usize) -> Result<f64, String> {
@@ -458,6 +471,7 @@ impl Part {
         match self.kind {
             PartKind::Resistor | PartKind::Capacitor | PartKind::Inductor | PartKind::Vdc | PartKind::Idc => get(0),
             PartKind::Vsine | PartKind::Vtri => format!("{} / {}", get(0), get(1)),
+            PartKind::Vthree => format!("{} V / {} Hz", get(0), get(1)),
             PartKind::Pot => format!("{} · {} %", get(0), get(1)),
             PartKind::Zener => format!("{} V", get(2)),
             PartKind::Switch => {
@@ -620,6 +634,7 @@ impl Schematic {
             params: kind.params().iter().map(|p| p.1.to_string()).collect(),
             model: String::new(),
             sub: None,
+            flip: false,
         });
         self.next_id
     }
@@ -800,7 +815,26 @@ impl Schematic {
                     }
                 }
                 PartKind::Vdc => Elem::V { p: n(0), n: n(1), wave: Wave::Dc(v(0)?), ac: 0.0 },
-                PartKind::Vsine => Elem::V { p: n(0), n: n(1), wave: Wave::Sine { amp: v(0)?, freq: v(1)?, offset: v(2)? }, ac: 1.0 },
+                PartKind::Vsine => {
+                    let deg = v(3)?;
+                    let wave = if deg == 0.0 {
+                        Wave::Sine { amp: v(0)?, freq: v(1)?, offset: v(2)? }
+                    } else {
+                        Wave::Phased { amp: v(0)?, freq: v(1)?, offset: v(2)?, deg }
+                    };
+                    Elem::V { p: n(0), n: n(1), wave, ac: 1.0 }
+                }
+                PartKind::Vthree => {
+                    // Three sources from the neutral, each a third of a turn after the one before.
+                    let (amp, freq) = (positive(0)? * std::f64::consts::SQRT_2, positive(1)?);
+                    for (pin, name, deg) in [(0, "r", 0.0), (1, "s", -120.0)] {
+                        net.elems.push((
+                            format!("{}.{name}", p.label),
+                            Elem::V { p: n(pin), n: n(3), wave: Wave::Phased { offset: 0.0, amp, freq, deg }, ac: 0.0 },
+                        ));
+                    }
+                    Elem::V { p: n(2), n: n(3), wave: Wave::Phased { offset: 0.0, amp, freq, deg: 120.0 }, ac: 0.0 }
+                }
                 PartKind::Vtri => Elem::V { p: n(0), n: n(1), wave: Wave::Triangle { amp: v(0)?, freq: positive(1)?, offset: v(2)? }, ac: 1.0 },
                 PartKind::Vpulse => {
                     let (period, width, edge) = (positive(2)?, positive(3)?, positive(4)?);
@@ -1688,6 +1722,57 @@ fn more_examples() -> Vec<(&'static str, Schematic)> {
         p.label = "16 niveles: escalones de 5/16 V".into();
     }
     out.push(("Cuantización: conversor A/D seguido de D/A", d.done(AnKind::Tran, |a| a.stop = "20m".into())));
+
+    // Three phases on a balanced star of 100 Ω: 230 V a phase, 398 V between lines, 2.3 A in
+    // each, and nothing in the neutral.
+    let mut d = Draw::new();
+    let v = d.part(K::Vthree, 40.0, 80.0, 0, &["230", "50"]);
+    let rr = d.part(K::Resistor, 260.0, 40.0, 0, &["100"]);
+    let rs = d.part(K::Resistor, 260.0, 120.0, 0, &["100"]);
+    let rt = d.part(K::Resistor, 260.0, 200.0, 0, &["100"]);
+    let an = d.part(K::Ammeter, 200.0, 270.0, 0, &[]);
+    let mm = d.part(K::Multimeter, 150.0, -40.0, 0, &["2"]);
+    d.wires(&[
+        ((v, 0), (rr, 0)),
+        ((v, 1), (rs, 0)),
+        ((v, 2), (rt, 0)),
+        ((rr, 1), (rs, 1)),
+        ((rs, 1), (rt, 1)),
+        ((rt, 1), (an, 1)),
+        ((an, 0), (v, 3)),
+        ((mm, 0), (rr, 0)),
+        ((mm, 1), (rs, 0)),
+    ]);
+    d.ground(120.0, 330.0, &[(v, 3)]);
+    d.probe("R", 420.0, 40.0, (rr, 0));
+    d.probe("S", 420.0, 120.0, (rs, 0));
+    d.probe("T", 420.0, 200.0, (rt, 0));
+    out.push(("Trifásica: carga en estrella equilibrada", d.done(AnKind::Tran, |a| a.stop = "80m".into())));
+
+    // Power in three phases: each branch is 100 Ω + j100 Ω, so one wattmeter reads 264.5 W
+    // and the three phases together take three times that.
+    let mut d = Draw::new();
+    let v = d.part(K::Vthree, 40.0, 100.0, 0, &["230", "50"]);
+    let w = d.part(K::Wattmeter, 150.0, 20.0, 0, &[]);
+    let mut star = Vec::new();
+    for k in 0..3u8 {
+        let r = d.part(K::Resistor, 290.0, 30.0 + 90.0 * k as f32, 0, &["100"]);
+        let l = d.part(K::Inductor, 390.0, 30.0 + 90.0 * k as f32, 0, &["318.31m"]);
+        d.wire((r, 1), (l, 0));
+        if k == 0 {
+            d.wires(&[((v, 0), (w, 2)), ((w, 3), (r, 0)), ((w, 0), (w, 2))]);
+        } else {
+            d.wire((v, k), (r, 0));
+        }
+        star.push((l, 1));
+    }
+    d.wires(&[(star[0], star[1]), (star[1], star[2]), (star[2], (v, 3)), ((w, 1), (v, 3))]);
+    d.ground(120.0, 330.0, &[(v, 3)]);
+    let note = d.part(K::Text, 200.0, 320.0, 0, &[]);
+    if let Some(p) = d.0.part_mut(note) {
+        p.label = "Potencia total = 3 veces la de una fase".into();
+    }
+    out.push(("Potencia trifásica: carga RL en estrella", d.done(AnKind::Tran, |a| a.stop = "200m".into())));
 
     // Thévenin of a bridge, seen from its two middle points: 4.167 V behind 1.417 kΩ.
     let mut d = Draw::new();

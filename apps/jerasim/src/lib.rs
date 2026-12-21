@@ -70,6 +70,22 @@ pub trait Platform {
 pub struct NoPlatform;
 impl Platform for NoPlatform {}
 
+/// A name as it is searched for: lower case and without accents.
+pub(crate) fn plain(text: &str) -> String {
+    text.trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' => 'a',
+            'é' => 'e',
+            'í' => 'i',
+            'ó' => 'o',
+            'ú' | 'ü' => 'u',
+            other => other,
+        })
+        .collect()
+}
+
 /// What a page gets from the shell.
 pub(crate) struct Env<'a> {
     pub pal: &'a Palette,
@@ -983,7 +999,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Karnaugh",
-        "De 2 a 6 variables. Toca las casillas (0, 1, X) o escribe la función: A'B + C(A ^ D). La negación es A' o !A; el producto, AB o A·B; la suma, A+B. Abajo salen la función mínima y cada grupo con su término.",
+        "De 2 a 6 variables. Toca las casillas (0, 1, X) o escribe la función: A'B + C(A ^ D). La negación es A' o !A; el producto, AB o A·B; la suma, A+B. Abajo salen la función mínima y cada grupo con su término. «Montar circuito» la lleva ya montada a la pestaña Circuito.",
     ),
     (
         "Analógico",
@@ -1101,6 +1117,14 @@ impl eframe::App for App {
         });
         if let Some((text, error)) = say {
             self.say(text, error);
+        }
+        if let Some(circuit) = self.kmap.built.take() {
+            // The function of the map as a circuit, on the Circuito page; «Deshacer» brings
+            // back what was there.
+            self.project.circuit = circuit;
+            self.circuit.reset();
+            self.tab = Tab::Circuit;
+            self.say("Circuito montado con la función mínima. «Tabla de verdad» la comprueba.", false);
         }
         if let Some(tool) = goto {
             self.tab = tool.into();

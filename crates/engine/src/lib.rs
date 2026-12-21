@@ -499,6 +499,8 @@ const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
     ("RLC serie", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-05.html", "T5 R, L y C en alterna"),
     ("Potencia en alterna", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-06.html", "T6 Potencia en corriente alterna"),
     ("Laboratorio: filtro RC", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-08.html", "T8 Régimen transitorio"),
+    ("Trifásica", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-09.html", "T9 Sistemas trifásicos equilibrados"),
+    ("Potencia trifásica", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-10.html", "T10 Potencia en sistemas trifásicos"),
     ("Filtro RC", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-08.html", "T8 Régimen transitorio"),
     ("Circuito RL", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-08.html", "T8 Régimen transitorio"),
     ("Curva característica del diodo", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-12.html", "T12 Elementos no lineales"),

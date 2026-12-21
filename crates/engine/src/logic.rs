@@ -396,3 +396,73 @@ impl Parser {
         }
     }
 }
+
+/// The circuit of a minimal function in two levels: a switch for each variable, an inverter
+/// for each one used negated, a gate for each group and one more that joins them, into a LED.
+/// From groups of 1s it is a sum of products (ANDs into an OR); from groups of 0s, a product
+/// of sums (ORs into an AND), as `pos_text` writes it.
+pub fn two_level(vars: &[String], groups: &[Implicant], product_of_sums: bool) -> crate::circuit::Circuit {
+    use crate::circuit::{Circuit, Kind};
+    let n = vars.len();
+    let mut c = Circuit::default();
+    let switches: Vec<u32> = vars.iter().enumerate().map(|(i, v)| c.add(Kind::Switch, [40.0, 60.0 + 100.0 * i as f32], v)).collect();
+    let led = c.add(Kind::Led, [760.0, 60.0 + 50.0 * groups.len().max(1) as f32], "F");
+    // A gate over these sources, or several in a row when there are more than a gate takes.
+    fn join(c: &mut Circuit, make: fn(u8) -> Kind, mut sources: Vec<(u32, u8)>, at: [f32; 2]) -> (u32, u8) {
+        let mut x = at[0];
+        while sources.len() > 1 {
+            let mut next = Vec::new();
+            for (k, chunk) in sources.chunks(8).enumerate() {
+                if chunk.len() == 1 {
+                    next.push(chunk[0]);
+                    continue;
+                }
+                let gate = c.add(make(chunk.len() as u8), [x, at[1] + 200.0 * k as f32], "");
+                for (pin, source) in chunk.iter().enumerate() {
+                    c.connect(*source, (gate, pin as u8));
+                }
+                next.push((gate, 0));
+            }
+            sources = next;
+            x += 140.0;
+        }
+        sources[0]
+    }
+    type Gate = fn(u8) -> Kind;
+    let (inner, outer): (Gate, Gate) = if product_of_sums { (Kind::Or, Kind::And) } else { (Kind::And, Kind::Or) };
+    let mut inverted: Vec<Option<u32>> = vec![None; n];
+    let mut terms: Vec<(u32, u8)> = Vec::new();
+    for (k, g) in groups.iter().enumerate() {
+        let mut literals = Vec::new();
+        for i in 0..n {
+            let bit = 1 << (n - 1 - i);
+            if g.mask & bit != 0 {
+                continue;
+            }
+            // In a product the variable goes plain where the group has a 1; in a sum, where it has a 0.
+            let plain = (g.value & bit != 0) != product_of_sums;
+            literals.push(if plain {
+                (switches[i], 0)
+            } else {
+                let not = *inverted[i].get_or_insert_with(|| {
+                    let id = c.add(Kind::Not, [190.0, 100.0 + 100.0 * i as f32], "");
+                    c.connect((switches[i], 0), (id, 0));
+                    id
+                });
+                (not, 0)
+            });
+        }
+        if literals.is_empty() {
+            // A group that covers the whole map: the function is a constant.
+            literals.push((c.add(if product_of_sums { Kind::Zero } else { Kind::One }, [340.0, 60.0], ""), 0));
+        }
+        terms.push(join(&mut c, inner, literals, [360.0, 50.0 + 100.0 * k as f32]));
+    }
+    let out = if terms.is_empty() {
+        (c.add(if product_of_sums { Kind::One } else { Kind::Zero }, [360.0, 60.0], ""), 0)
+    } else {
+        join(&mut c, outer, terms, [560.0, 60.0 + 50.0 * (groups.len() as f32 - 1.0)])
+    };
+    c.connect(out, (led, 0));
+    c
+}

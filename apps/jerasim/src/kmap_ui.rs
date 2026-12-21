@@ -9,6 +9,8 @@ use jerasim_engine::logic::{self, Implicant, KLayout, Val};
 
 #[derive(Default)]
 pub struct KmapUi {
+    /// The circuit of the function, when «Montar circuito» asks for it: the app takes it.
+    pub built: Option<jerasim_engine::circuit::Circuit>,
     expr: String,
     error: Option<String>,
     /// Group the 0s and give a product of sums.
@@ -253,6 +255,9 @@ impl KmapUi {
                 if ui.button("Copiar").clicked() {
                     ui.ctx().copy_text(format!("F = {text}"));
                     *env.say = Some(("Función copiada".into(), false));
+                }
+                if ui.button("Montar circuito").on_hover_text("El circuito de esta función mínima, con sus puertas, en la pestaña Circuito").clicked() {
+                    self.built = Some(logic::two_level(&doc.vars, &groups, self.zeros));
                 }
             });
             let list = |v: &[u32]| v.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");

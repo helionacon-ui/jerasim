@@ -5,9 +5,32 @@
 #[derive(Clone, Debug, PartialEq)]
 pub enum Wave {
     Dc(f64),
-    Sine { offset: f64, amp: f64, freq: f64 },
-    Pulse { v1: f64, v2: f64, delay: f64, rise: f64, fall: f64, width: f64, period: f64 },
-    Triangle { offset: f64, amp: f64, freq: f64 },
+    Sine {
+        offset: f64,
+        amp: f64,
+        freq: f64,
+    },
+    Pulse {
+        v1: f64,
+        v2: f64,
+        delay: f64,
+        rise: f64,
+        fall: f64,
+        width: f64,
+        period: f64,
+    },
+    Triangle {
+        offset: f64,
+        amp: f64,
+        freq: f64,
+    },
+    /// A sine that starts `deg` degrees ahead: the phases of a three-phase supply.
+    Phased {
+        offset: f64,
+        amp: f64,
+        freq: f64,
+        deg: f64,
+    },
 }
 
 impl Wave {
@@ -15,6 +38,7 @@ impl Wave {
         match *self {
             Wave::Dc(v) => v,
             Wave::Sine { offset, amp, freq } => offset + amp * (2.0 * std::f64::consts::PI * freq * t).sin(),
+            Wave::Phased { offset, amp, freq, deg } => offset + amp * (2.0 * std::f64::consts::PI * freq * t + deg.to_radians()).sin(),
             Wave::Triangle { offset, amp, freq } => {
                 // Starts at the offset going up, like the sine.
                 let u = (t * freq + 0.25).rem_euclid(1.0);
