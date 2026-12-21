@@ -258,7 +258,9 @@ impl App {
         let (stem, ext) = kind.rsplit_once('.').unwrap_or((kind, "dat"));
         let file = format!("{base} {stem} {}.{ext}", self.exports);
         let result = if self.platform.has_downloads() || self.platform.can_pick_file() {
-            self.platform.export_to_downloads(&file, bytes).map(|_| if self.platform.can_pick_file() { format!("Descargado {file}") } else { format!("Guardado en Descargas/JeraSim/{file}") })
+            self.platform
+                .export_to_downloads(&file, bytes)
+                .map(|_| if self.platform.can_pick_file() { format!("Descargado {file}") } else { format!("Guardado en Descargas/JeraSim/{file}") })
         } else {
             self.store.write_raw(&file, bytes).map(|p| format!("Guardado en {}", self.store.display(&p)))
         };

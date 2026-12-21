@@ -340,10 +340,16 @@ impl PartKind {
                 vec![p("A", 0.0, 10.0, 1), p("B", 0.0, 30.0, 1), p("Y", 60.0, 20.0, 0)]
             }
             PartKind::FlipD => vec![p("D", 0.0, 10.0, 1), p("CLK", 0.0, 50.0, 1), p("Q", 60.0, 10.0, 0), p("Q'", 60.0, 50.0, 0)],
-            PartKind::FlipJk => vec![p("J", 0.0, 10.0, 1), p("K", 0.0, 70.0, 1), p("CLK", 0.0, 40.0, 1), p("Q", 60.0, 10.0, 0), p("Q'", 60.0, 70.0, 0)],
+            PartKind::FlipJk => {
+                vec![p("J", 0.0, 10.0, 1), p("K", 0.0, 70.0, 1), p("CLK", 0.0, 40.0, 1), p("Q", 60.0, 10.0, 0), p("Q'", 60.0, 70.0, 0)]
+            }
             PartKind::Comparator => vec![p("+", 0.0, 10.0, 1), p("-", 0.0, 50.0, 1), p("Y", 60.0, 30.0, 0)],
-            PartKind::Adc4 => vec![p("ENT", 0.0, 20.0, 1), p("D0", 80.0, 20.0, 0), p("D1", 80.0, 50.0, 0), p("D2", 80.0, 80.0, 0), p("D3", 80.0, 110.0, 0)],
-            PartKind::Dac4 => vec![p("D0", 0.0, 20.0, 1), p("D1", 0.0, 50.0, 1), p("D2", 0.0, 80.0, 1), p("D3", 0.0, 110.0, 1), p("SAL", 80.0, 20.0, 0)],
+            PartKind::Adc4 => {
+                vec![p("ENT", 0.0, 20.0, 1), p("D0", 80.0, 20.0, 0), p("D1", 80.0, 50.0, 0), p("D2", 80.0, 80.0, 0), p("D3", 80.0, 110.0, 0)]
+            }
+            PartKind::Dac4 => {
+                vec![p("D0", 0.0, 20.0, 1), p("D1", 0.0, 50.0, 1), p("D2", 0.0, 80.0, 1), p("D3", 0.0, 110.0, 1), p("SAL", 80.0, 20.0, 0)]
+            }
             PartKind::Text => Vec::new(),
             PartKind::Counter4 => vec![
                 p("CLK", 0.0, 20.0, 1),
@@ -1137,15 +1143,26 @@ impl Schematic {
                     continue;
                 }
                 let k = if node_row && c < nodes { v * 1e3 } else { *v };
-                let sign = if k < 0.0 { "-" } else if terms.is_empty() { "" } else { "+" };
+                let sign = if k < 0.0 {
+                    "-"
+                } else if terms.is_empty() {
+                    ""
+                } else {
+                    "+"
+                };
                 let coef = if (k.abs() - 1.0).abs() < 1e-12 { String::new() } else { format!("{}·", num(k.abs())) };
                 terms.push(format!("{sign} {coef}{}", names[c]).trim().to_string());
             }
             let right = if node_row { format!("{} mA", num(rhs[r] * 1e3)) } else { format!("{} V", num(rhs[r])) };
-            let what = if node_row { format!("Nudo {}", names[r].trim_start_matches("V(").trim_end_matches(')')) } else { format!("Fuente {}", names[r].trim_start_matches("I(").trim_end_matches(')')) };
+            let what = if node_row {
+                format!("Nudo {}", names[r].trim_start_matches("V(").trim_end_matches(')'))
+            } else {
+                format!("Fuente {}", names[r].trim_start_matches("I(").trim_end_matches(')'))
+            };
             out.push(format!("{what}:  {} = {right}", terms.join(" ")));
         }
-        let solved: Vec<String> = names.iter().enumerate().map(|(k, n)| format!("{n} = {}", format_value(x[k], if k < nodes { "V" } else { "A" }))).collect();
+        let solved: Vec<String> =
+            names.iter().enumerate().map(|(k, n)| format!("{n} = {}", format_value(x[k], if k < nodes { "V" } else { "A" }))).collect();
         out.push(format!("Solución: {}", solved.join(",  ")));
         Some(out)
     }

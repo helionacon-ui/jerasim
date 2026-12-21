@@ -275,7 +275,8 @@ impl AnalogUi {
                             ui.colored_label(pal.error, format!("No se puede simular: {e}."));
                         }
                         Some(Ok(out)) => {
-                            let steps = (self.plot_view.steps && self.sub == Sub::Sheet && matches!(out, Output::Op { .. })).then(|| project.analog.steps());
+                            let steps =
+                                (self.plot_view.steps && self.sub == Sub::Sheet && matches!(out, Output::Op { .. })).then(|| project.analog.steps());
                             results(ui, pal, out, &mut self.plot_view, steps.as_ref().map(|s| s.as_deref()), &mut self.export);
                         }
                         None => {}
@@ -862,7 +863,14 @@ pub struct PlotView {
 }
 
 /// The operating point as a list; any other analysis as plots, one for each unit.
-fn results(ui: &mut egui::Ui, pal: &Palette, out: &Output, pv: &mut PlotView, steps: Option<Option<&[String]>>, export: &mut Option<(String, Vec<u8>)>) {
+fn results(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    out: &Output,
+    pv: &mut PlotView,
+    steps: Option<Option<&[String]>>,
+    export: &mut Option<(String, Vec<u8>)>,
+) {
     match out {
         Output::Op { lines, .. } => {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -895,7 +903,8 @@ fn results(ui: &mut egui::Ui, pal: &Palette, out: &Output, pv: &mut PlotView, st
                 if in_time {
                     ui.toggle_value(&mut pv.spectrum, "Espectro");
                 }
-                if ui.button("Exportar datos").on_hover_text("Los números de las gráficas, en un archivo .csv para una hoja de cálculo").clicked() {
+                if ui.button("Exportar datos").on_hover_text("Los números de las gráficas, en un archivo .csv para una hoja de cálculo").clicked()
+                {
                     // One column for the horizontal axis and one for each signal; ; apart, as Spanish spreadsheets read it.
                     let mut text = format!("{x_name} ({x_unit})");
                     for t in traces.iter().chain(phase.iter()) {
@@ -1498,7 +1507,13 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32;
             }
         }
         K::Text => {
-            painter.text(m(0.0, 10.0), Align2::LEFT_CENTER, &p.label, FontId::proportional(14.0 * z.max(0.75)), if selected { pal.accent } else { pal.text });
+            painter.text(
+                m(0.0, 10.0),
+                Align2::LEFT_CENTER,
+                &p.label,
+                FontId::proportional(14.0 * z.max(0.75)),
+                if selected { pal.accent } else { pal.text },
+            );
         }
         K::FlipD | K::FlipJk | K::Comparator | K::Adc4 | K::Dac4 | K::Counter4 | K::Timer555 => {
             let [w, h] = p.kind.size();

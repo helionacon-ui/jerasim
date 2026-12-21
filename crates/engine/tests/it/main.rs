@@ -1305,7 +1305,13 @@ fn the_steps_of_a_nodal_analysis_and_the_newer_mixed_parts() {
     // the clock; a comparator says which input is higher.
     use jerasim_engine::schematic::{PartKind as K, Schematic};
     let mut s = Schematic::default();
-    let (v, g, adc, dac, pr) = (s.add(K::Vdc, [0.0, 0.0]), s.add(K::Ground, [0.0, 0.0]), s.add(K::Adc4, [0.0, 0.0]), s.add(K::Dac4, [0.0, 0.0]), s.add(K::Probe, [0.0, 0.0]));
+    let (v, g, adc, dac, pr) = (
+        s.add(K::Vdc, [0.0, 0.0]),
+        s.add(K::Ground, [0.0, 0.0]),
+        s.add(K::Adc4, [0.0, 0.0]),
+        s.add(K::Dac4, [0.0, 0.0]),
+        s.add(K::Probe, [0.0, 0.0]),
+    );
     let (cmp, pr2, text) = (s.add(K::Comparator, [0.0, 0.0]), s.add(K::Probe, [0.0, 0.0]), s.add(K::Text, [0.0, 0.0]));
     s.part_mut(v).unwrap().params = vec!["3.3".into()];
     s.part_mut(pr).unwrap().label = "sal".into();
@@ -1321,7 +1327,13 @@ fn the_steps_of_a_nodal_analysis_and_the_newer_mixed_parts() {
     let value = |name: &str| lines.iter().find(|l| l.0 == name).unwrap().1.clone();
     assert_eq!((value("V(sal)"), value("V(mayor)")), ("3.125 V".to_string(), "5 V".to_string()));
     let mut s = Schematic::default();
-    let (clk, one, g, jk, pr) = (s.add(K::Vpulse, [0.0, 0.0]), s.add(K::Vdc, [0.0, 0.0]), s.add(K::Ground, [0.0, 0.0]), s.add(K::FlipJk, [0.0, 0.0]), s.add(K::Probe, [0.0, 0.0]));
+    let (clk, one, g, jk, pr) = (
+        s.add(K::Vpulse, [0.0, 0.0]),
+        s.add(K::Vdc, [0.0, 0.0]),
+        s.add(K::Ground, [0.0, 0.0]),
+        s.add(K::FlipJk, [0.0, 0.0]),
+        s.add(K::Probe, [0.0, 0.0]),
+    );
     s.part_mut(pr).unwrap().label = "q".into();
     for (a, b) in [((clk, 0), (jk, 2)), ((one, 0), (jk, 0)), ((one, 0), (jk, 1)), ((clk, 1), (g, 0)), ((one, 1), (g, 0)), ((jk, 3), (pr, 0))] {
         s.connect(a, b);

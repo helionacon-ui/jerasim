@@ -185,6 +185,10 @@ pub enum Logic {
     Timer,
 }
 
+/// A linear system as written by hand: the matrix by rows, the right-hand side and the name of
+/// each unknown.
+pub type Equations = (Vec<Vec<f64>>, Vec<f64>, Vec<String>);
+
 /// The output resistance of a digital part.
 const ROUT: f64 = 10.0;
 
@@ -746,13 +750,17 @@ impl Netlist {
     /// The equations of a circuit of resistors and DC sources, as they are written by hand:
     /// the matrix, the right-hand side and the name of each unknown (node voltages, then the
     /// current of each voltage source). None when the circuit has anything else.
-    pub fn equations(&self, node_names: &[String]) -> Option<(Vec<Vec<f64>>, Vec<f64>, Vec<String>)> {
-        if !self.elems.iter().all(|(_, e)| matches!(e, Elem::R { .. } | Elem::V { .. } | Elem::I { .. } | Elem::E { .. } | Elem::G { .. } | Elem::F { .. } | Elem::H { .. })) {
+    pub fn equations(&self, node_names: &[String]) -> Option<Equations> {
+        if !self.elems.iter().all(|(_, e)| {
+            matches!(e, Elem::R { .. } | Elem::V { .. } | Elem::I { .. } | Elem::E { .. } | Elem::G { .. } | Elem::F { .. } | Elem::H { .. })
+        }) {
             return None;
         }
         let (branches, size) = self.layout();
         let sys = self.build(&vec![0.0; size], Mode::Dc { scale: 1.0 }, None, &[]);
-        let mut names: Vec<String> = (1..self.nodes).map(|i| format!("V({})", node_names.get(i).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| format!("N{i}")))).collect();
+        let mut names: Vec<String> = (1..self.nodes)
+            .map(|i| format!("V({})", node_names.get(i).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| format!("N{i}"))))
+            .collect();
         names.resize(size, String::new());
         for (k, (name, _)) in self.elems.iter().enumerate() {
             if let Some(b) = branches[k] {
@@ -761,7 +769,9 @@ impl Netlist {
         }
         // GMIN is there for the computer, not for the page.
         let clean = |v: f64| if v.abs() < 1e-11 { 0.0 } else { v };
-        let rows = (0..size).map(|r| (0..size).map(|c| clean(sys.a[r * size + c] - if r == c && r < self.nodes - 1 { GMIN } else { 0.0 })).collect()).collect();
+        let rows = (0..size)
+            .map(|r| (0..size).map(|c| clean(sys.a[r * size + c] - if r == c && r < self.nodes - 1 { GMIN } else { 0.0 })).collect())
+            .collect();
         Some((rows, sys.b.iter().map(|v| clean(*v)).collect(), names))
     }
 
