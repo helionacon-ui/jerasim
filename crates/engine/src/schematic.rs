@@ -1596,6 +1596,20 @@ fn more_examples() -> Vec<(&'static str, Schematic)> {
     d.probe("vc", 200.0, 220.0, (c, 0));
     out.push(("Temporizador 555 astable", d.done(AnKind::Tran, |a| a.stop = "1m".into())));
 
+    // The timer as a one-shot: a short low pulse at TRIG gives one of 1.1·R·C = 1.1 ms at OUT.
+    let mut d = Draw::new();
+    let v = d.part(K::Vdc, 40.0, 130.0, 0, &["5"]);
+    let r = d.part(K::Resistor, 150.0, 30.0, 1, &["10k"]);
+    let c = d.part(K::Capacitor, 150.0, 140.0, 1, &["100n"]);
+    let t = d.part(K::Timer555, 260.0, 80.0, 0, &[]);
+    let trig = d.part(K::Vpulse, 130.0, 260.0, 0, &["5", "0", "5m", "0.1m", "1u"]);
+    d.wires(&[((v, 0), (r, 0)), ((r, 0), (t, 0)), ((r, 1), (t, 4)), ((r, 1), (t, 3)), ((r, 1), (c, 0)), ((trig, 0), (t, 2))]);
+    d.ground(260.0, 360.0, &[(v, 1), (c, 1), (t, 1), (trig, 1)]);
+    d.probe("sal", 430.0, 120.0, (t, 5));
+    d.probe("vc", 60.0, 60.0, (c, 0));
+    d.probe("disparo", 220.0, 250.0, (trig, 0));
+    out.push(("Temporizador 555 monoestable", d.done(AnKind::Tran, |a| a.stop = "10m".into())));
+
     // An inverter with hysteresis, R and C: it swings between 1/3 and 2/3, f = 1/(2·ln2·R·C) = 721 Hz.
     let mut d = Draw::new();
     let u = d.part(K::Schmitt, 200.0, 120.0, 0, &["5"]);

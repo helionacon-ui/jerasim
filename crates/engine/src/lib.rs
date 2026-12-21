@@ -326,6 +326,7 @@ pub fn examples() -> Vec<(&'static str, Project)> {
         x.mem[..6].copy_from_slice(&[1, 2, 4, 8, 4, 2]);
         x.period = 6;
     }
+    c.add(P::Note, [180.0, 250.0], "Una luz que va y viene: 1, 2, 4, 8, 4, 2");
     c.connect((clk, 0), (gen_, 0));
     c.connect((gen_, 0), (split, 0));
     c.connect((gen_, 0), (hex, 0));

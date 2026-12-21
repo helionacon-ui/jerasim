@@ -67,7 +67,7 @@ impl Default for CircuitUi {
 /// The parts on offer, by family.
 fn families() -> Vec<(&'static str, Vec<Kind>)> {
     vec![
-        ("Entradas y salidas", vec![Kind::Switch, Kind::Clock, Kind::Zero, Kind::One, Kind::Led, Kind::Seg7]),
+        ("Entradas y salidas", vec![Kind::Switch, Kind::Clock, Kind::Zero, Kind::One, Kind::Led, Kind::Seg7, Kind::Note]),
         (
             "Puertas",
             vec![
@@ -146,6 +146,7 @@ fn size(k: &Kind) -> Vec2 {
         Kind::Join(_) | Kind::Split(_) => Vec2::new(40.0, (pins * 20.0).max(40.0)),
         Kind::Number(_) => Vec2::new(60.0, 40.0),
         Kind::Hex(_) => Vec2::new(80.0, 40.0),
+        Kind::Note => Vec2::new(120.0, 20.0),
         Kind::Sub { .. } => Vec2::new(100.0, (pins * 20.0 + 20.0).max(60.0)),
         _ => Vec2::new(80.0, (pins * 20.0 + 20.0).max(60.0)),
     }
@@ -258,6 +259,7 @@ impl CircuitUi {
             Kind::Switch => (b'A'..=b'Z').map(|l| (l as char).to_string()).find(|l| !c.comps.iter().any(|x| x.label == *l)).unwrap_or_default(),
             Kind::Led => (1..99).map(|i| format!("L{i}")).find(|l| !c.comps.iter().any(|x| x.label == *l)).unwrap_or_default(),
             Kind::Clock => "CLK".into(),
+            Kind::Note => "Texto".into(),
             _ => String::new(),
         };
         self.sel = vec![c.add(kind, pos, &label)];
@@ -435,7 +437,7 @@ impl CircuitUi {
                 if let Some(x) = c.comp_mut(id) {
                     ui.label(RichText::new(x.kind.title()).strong());
                     ui.label("Nombre:");
-                    ui.add(egui::TextEdit::singleline(&mut x.label).desired_width(70.0));
+                    ui.add(egui::TextEdit::singleline(&mut x.label).desired_width(if x.kind == Kind::Note { 260.0 } else { 70.0 }));
                     match x.kind {
                         Kind::Number(n) => {
                             x.mem.resize(1, 0);
@@ -1129,6 +1131,15 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, x: &Comp, body: Rect, z: f3
             }
         }
         Kind::Number(_) => boxed(&out_word.to_string(), pal.part_fill),
+        Kind::Note => {
+            painter.text(
+                body.left_center(),
+                Align2::LEFT_CENTER,
+                &x.label,
+                FontId::proportional(14.0 * z.max(0.75)),
+                if selected { pal.accent } else { pal.text },
+            );
+        }
         Kind::Hex(n) => {
             painter.rect_filled(body, radius, Color32::from_rgb(0x1c, 0x1c, 0x1c));
             painter.rect_stroke(body, radius, line, egui::StrokeKind::Middle);
@@ -1171,7 +1182,7 @@ fn draw_part(painter: &egui::Painter, pal: &Palette, x: &Comp, body: Rect, z: f3
             }
         }
     }
-    if !x.label.is_empty() {
+    if !x.label.is_empty() && x.kind != Kind::Note {
         painter.text(Pos2::new(c.x, t - 3.0), Align2::CENTER_BOTTOM, &x.label, small, pal.text);
     }
 }

@@ -66,6 +66,8 @@ pub enum Kind {
     Words(u8),
     /// Logic analyser: this many one-bit inputs, each drawn in the timing diagram.
     Analyzer(u8),
+    /// A note on the sheet: its name is the text. It has no pins.
+    Note,
     /// A circuit used as a part: its switches are the inputs and its LEDs the outputs.
     Sub {
         ins: u8,
@@ -85,7 +87,7 @@ impl Kind {
     /// The names of the input pins, top to bottom.
     pub fn inputs(&self) -> Vec<String> {
         match *self {
-            Kind::Switch | Kind::Clock | Kind::Zero | Kind::One | Kind::Number(_) => vec![],
+            Kind::Switch | Kind::Clock | Kind::Zero | Kind::One | Kind::Number(_) | Kind::Note => vec![],
             Kind::Led => names(&[""]),
             Kind::Seg7 => names(&["8", "4", "2", "1"]),
             Kind::And(n) | Kind::Or(n) | Kind::Nand(n) | Kind::Nor(n) | Kind::Xor(n) | Kind::Xnor(n) => vec![String::new(); n.max(2) as usize],
@@ -140,7 +142,7 @@ impl Kind {
     pub fn outputs(&self) -> Vec<String> {
         match *self {
             Kind::Switch | Kind::Clock | Kind::Zero | Kind::One | Kind::Number(_) => names(&[""]),
-            Kind::Led | Kind::Seg7 | Kind::Hex(_) => vec![],
+            Kind::Led | Kind::Seg7 | Kind::Hex(_) | Kind::Note => vec![],
             Kind::And(_) | Kind::Or(_) | Kind::Nand(_) | Kind::Nor(_) | Kind::Xor(_) | Kind::Xnor(_) | Kind::Not | Kind::Buf => names(&[""]),
             Kind::FfD | Kind::FfJk | Kind::FfT | Kind::FfSr | Kind::LatchD => names(&["Q", "Q'"]),
             Kind::Mux(_) => names(&["Y"]),
@@ -226,6 +228,7 @@ impl Kind {
             Kind::CountBus(n) => format!("Contador con carga ({n} bits)"),
             Kind::Words(n) => format!("Generador de palabras ({n} bits)"),
             Kind::Analyzer(n) => format!("Analizador lógico ({n} canales)"),
+            Kind::Note => "Texto".into(),
             Kind::Sub { .. } => "Bloque".into(),
         }
     }
@@ -662,7 +665,7 @@ impl Sim {
                 Kind::Clock => vec![(self.time / comp.period.max(1) as u64) % 2],
                 Kind::Zero => vec![0],
                 Kind::One => vec![1],
-                Kind::Led | Kind::Seg7 | Kind::Hex(_) => vec![],
+                Kind::Led | Kind::Seg7 | Kind::Hex(_) | Kind::Note => vec![],
                 Kind::And(_) => vec![b(!wired.is_empty() && wired.iter().all(|&x| x))],
                 Kind::Nand(_) => vec![b(!(!wired.is_empty() && wired.iter().all(|&x| x)))],
                 Kind::Or(_) => vec![b(wired.iter().any(|&x| x))],

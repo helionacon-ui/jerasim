@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 1.2 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 1.3 · digital y analógica")
 
 
 def page(c, doc):
@@ -293,6 +293,7 @@ P("En el resultado de <b>Punto de trabajo</b>, el botón <b>Pasos del cálculo</
 P("Solo se escriben para circuitos de resistencias y fuentes de continua (también las controladas), de hasta 8 incógnitas. Pon nombre a los nudos con sondas o etiquetas para que las ecuaciones se lean bien.", note)
 H2("Texto en la hoja")
 P("La pieza <b>Texto</b> (familia Básicos) es una nota: selecciónala y escribe en su casilla. No tiene terminales ni cambia el circuito. Sirve para poner el enunciado, un título o el resultado esperado junto al esquema.")
+P("También la hay en la pestaña Circuito, en «Entradas y salidas».")
 H2("Opciones: temperatura y paramétrico")
 pic("an_parametrico", "El mismo filtro RC con tres condensadores (100 n, 220 n y 470 n): una curva por valor.", 0.85)
 P("El botón <b>Opciones</b> de la barra (lleva un punto cuando hay algo puesto) tiene dos cosas:")
@@ -406,7 +407,7 @@ for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, 
           "Los modelos son los sencillos de clase: diodo exponencial con ruptura, bipolar de Ebers-Moll, MOSFET cuadrático y operacional con ganancia, saturación y un polo. De un .model de fabricante solo se usan los parámetros que esos modelos tienen; capacidades internas, tiempos de conmutación y temperatura se ignoran. Un .subckt funciona si por dentro usa las piezas admitidas.",
           "Las capacidades internas son de valor fijo (no cambian con la tensión) y no hay tiempos de almacenamiento ni efectos de segunda orden. No hay líneas de transmisión ni análisis de ruido. De .step solo se admite la forma «param NOMBRE list …»; en las expresiones entre llaves no hay funciones (sqrt, exp…).",
           "La mezcla de digital y analógico se hace con las piezas de «Digital (mixto)» de la hoja analógica. Un circuito de la pestaña Circuito se lleva a la hoja analógica guardándolo como bloque (hasta 8 entradas y 8 salidas de un bit; los buses no pasan); al revés no se puede. Las piezas digitales mixtas no tienen retardos ni corrientes de fabricante, y no existen en las listas de conexiones.",
-          "Los buses van de 2 a 16 bits. Retocar un bloque crea una versión nueva: los que ya están puestos no cambian, y no se pasan de un proyecto a otro. El texto libre está en la hoja analógica, no en la digital.",
+          "Los buses van de 2 a 16 bits. Retocar un bloque crea una versión nueva: los que ya están puestos no cambian, y no se pasan de un proyecto a otro.",
           "El osciloscopio tiene dos canales referidos a tierra (para una tensión entre dos puntos, usa la sonda diferencial). «En vivo» repite la simulación entera a cada cambio: no es un tiempo que corre sin parar, y en circuitos grandes puede ir lento. No hay tiristores, triacs, relés ni reguladores integrados."]:
     story.append(Paragraph(t, step, bulletText="•"))
 

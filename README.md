@@ -32,7 +32,7 @@ abren los mismos archivos.
 - **Digital dentro del analógico**: puertas, inversor con histéresis, biestable D, contador de
   4 bits, conversores A/D y D/A y temporizador 555 en la misma hoja que resistencias y
   condensadores; y tus propios bloques digitales como una pieza más.
-- **Ejemplos por asignatura** (53): siguen los temas de los Apuntes de Análisis de circuitos,
+- **Ejemplos por asignatura** (54): siguen los temas de los Apuntes de Análisis de circuitos,
   Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación
   electrónica, Electrónica digital y Regulación automática, con enlace a la guía de cada tema.
 - **Para estudiar**: pasos del cálculo del método de nudos, notas de texto en la hoja, y exportar

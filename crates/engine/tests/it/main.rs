@@ -1420,3 +1420,15 @@ fn a_digital_block_works_as_a_part_of_an_analog_sheet() {
     let (t, y) = trace(&out, "V(q)");
     assert!((jerasim_engine::analog::measure(t, y).unwrap().freq.unwrap() - 500.0).abs() < 5.0);
 }
+
+#[test]
+fn the_timer_as_a_one_shot_gives_a_pulse_of_ln3_times_rc() {
+    // R = 10k, C = 100n: 1.0986 ms high out of every 5 ms, whatever the 0.1 ms trigger lasts.
+    let out = analog("Temporizador 555 monoestable").run().unwrap();
+    let (x, y) = trace(&out, "V(sal)");
+    let high: f64 = x.windows(2).zip(y.windows(2)).filter(|(_, v)| v[0] > 2.5).map(|(t, _)| t[1] - t[0]).sum();
+    assert!((high / 2.0 - 1.0986e-3).abs() < 0.03e-3, "{high}");
+    // And the capacitor never goes past two thirds of the supply.
+    let (_, vc) = trace(&out, "V(vc)");
+    assert!(vc.iter().fold(0.0f64, |m, v| m.max(*v)) < 10.0 / 3.0 + 0.05);
+}
