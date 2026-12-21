@@ -11,6 +11,9 @@ use jerasim_engine::logic::{self, Val};
 use jerasim_engine::{KmapDoc, Project, Tool};
 use std::hash::{Hash, Hasher};
 
+/// Makes a bus part of a kind with the width given.
+type MakeBus = fn(u8) -> Kind;
+
 pub struct CircuitUi {
     /// What to do with one of the project's blocks: (which, 0 open on the sheet, 1 delete).
     block_act: Option<(usize, u8)>,
@@ -473,6 +476,29 @@ impl CircuitUi {
                         }
                         _ => {}
                     }
+                    // A bus part can be made wider or narrower, from 2 to 16 bits.
+                    let bus: Option<(u8, MakeBus)> = match x.kind {
+                        Kind::Number(n) => Some((n, Kind::Number)),
+                        Kind::Hex(n) => Some((n, Kind::Hex)),
+                        Kind::Join(n) => Some((n, Kind::Join)),
+                        Kind::Split(n) => Some((n, Kind::Split)),
+                        Kind::AddBus(n) => Some((n, Kind::AddBus)),
+                        Kind::Compare(n) => Some((n, Kind::Compare)),
+                        Kind::MuxBus(n) => Some((n, Kind::MuxBus)),
+                        Kind::RegBus(n) => Some((n, Kind::RegBus)),
+                        Kind::CountBus(n) => Some((n, Kind::CountBus)),
+                        _ => None,
+                    };
+                    if let Some((n, make)) = bus {
+                        ui.label("Bits:");
+                        if ui.add_enabled(n > 2, egui::Button::new("−")).clicked() {
+                            resize = Some(make(n - 1));
+                        }
+                        ui.label(n.to_string());
+                        if ui.add_enabled(n < 16, egui::Button::new("+")).clicked() {
+                            resize = Some(make(n + 1));
+                        }
+                    }
                     duplicate = ui.button("Duplicar").clicked();
                     if ui.button("Copiar").clicked() {
                         copy = true;
@@ -482,10 +508,17 @@ impl CircuitUi {
                     }
                     if let Some(kind) = resize {
                         x.kind = kind;
+                        // A number keeps inside what its new width can hold.
+                        if let (Kind::Number(n), Some(v)) = (kind, x.mem.first_mut()) {
+                            *v &= ((1u64 << n) - 1) as u32;
+                        }
                     }
                 }
                 if resize.is_some() {
                     c.prune();
+                    // Wires that no longer join pins of the same width go.
+                    let bad: Vec<_> = c.wires.iter().filter(|w| c.widths(w.from, w.to).is_some_and(|(a, b)| a != b)).copied().collect();
+                    c.wires.retain(|w| !bad.contains(w));
                 }
                 if copy {
                     self.clip = Some(c.copy(&[id]));

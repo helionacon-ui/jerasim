@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 0.10 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 1.0 · digital y analógica")
 
 
 def page(c, doc):
@@ -170,7 +170,7 @@ table([["Familia", "Piezas", "Notas"],
        ["Memorias", "ROM 4×4 y 16×8, RAM 4×4 y 16×4", "Ver el apartado siguiente."]], [0.2, 0.42, 0.38])
 H2("Buses")
 pic("buses", "Un acumulador: en cada flanco el registro guarda lo que tenía más 3. Los cables gruesos son buses de 4 bits; abajo, el cronograma con los valores.", 0.85)
-P("Un <b>bus</b> es un cable grueso que lleva un número entero (4 u 8 bits) en lugar de un solo bit. Así un sumador de 8 bits son tres cables y no veinticuatro.")
+P("Un <b>bus</b> es un cable grueso que lleva un número entero (de 2 a 16 bits) en lugar de un solo bit. Así un sumador de 8 bits son tres cables y no veinticuatro.")
 table([["Pieza", "Qué hace"],
        ["Número", "Una entrada con un número. Selecciónala y escribe el valor en decimal, o cámbialo con los botones − y +."],
        ["Visor", "Enseña el valor del bus en hexadecimal y en decimal."],
@@ -180,6 +180,7 @@ table([["Pieza", "Qué hace"],
        ["Multiplexor", "Deja pasar el bus A (S = 0) o el B (S = 1)."],
        ["Registro", "Guarda D en el flanco de subida si EN vale 1 (o no tiene cable)."],
        ["Contador con carga", "En cada flanco, por este orden de prioridad: CLR lo pone a 0, LOAD carga D, y si EN vale 1 cuenta hacia arriba (UP a 1 o sin cable) o hacia abajo (UP a 0)."]], [0.27, 0.73])
+P("Las piezas de bus se colocan de 4 u 8 bits. Al seleccionar una, <b>Bits − +</b> la deja en cualquier ancho de 2 a 16; los cables que ya no casan de ancho se quitan solos.")
 P("Solo se pueden unir terminales del mismo ancho: si intentas llevar un bus de 4 bits a una entrada de 1 bit, la app no hace el cable y te dice los dos anchos. Para pasar de uno a otro usa «Unir bits» o «Separar bits».", note)
 H2("Tus propios bloques")
 pic("bloques", "Un sumador de 2 bits hecho con dos bloques «Sumador completo», en la interfaz Esquema clásico.", 0.85)
@@ -393,7 +394,7 @@ for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, 
           "Los modelos son los sencillos de clase: diodo exponencial con ruptura, bipolar de Ebers-Moll, MOSFET cuadrático y operacional con ganancia, saturación y un polo. De un .model de fabricante solo se usan los parámetros que esos modelos tienen; capacidades internas, tiempos de conmutación y temperatura se ignoran. Un .subckt funciona si por dentro usa las piezas admitidas.",
           "Las capacidades internas son de valor fijo (no cambian con la tensión) y no hay tiempos de almacenamiento ni efectos de segunda orden. No hay líneas de transmisión ni análisis de ruido. De .step solo se admite la forma «param NOMBRE list …»; en las expresiones entre llaves no hay funciones (sqrt, exp…).",
           "La mezcla de digital y analógico se hace con las piezas de «Digital (mixto)» de la hoja analógica. Los circuitos de la pestaña Circuito (con sus buses, memorias y bloques propios) no se pueden llevar a la hoja analógica, ni al revés. Las piezas digitales mixtas no tienen retardos ni corrientes de fabricante, y no existen en las listas de conexiones.",
-          "Los buses son de 4 u 8 bits (no de un ancho cualquiera). Retocar un bloque crea una versión nueva: los que ya están puestos no cambian, y no se pasan de un proyecto a otro. El texto libre está en la hoja analógica, no en la digital.",
+          "Los buses van de 2 a 16 bits. Retocar un bloque crea una versión nueva: los que ya están puestos no cambian, y no se pasan de un proyecto a otro. El texto libre está en la hoja analógica, no en la digital.",
           "El osciloscopio tiene dos canales referidos a tierra (para una tensión entre dos puntos, usa la sonda diferencial) y enseña lo ya simulado: no corre en vivo. No hay analizador lógico ni generador de palabras como aparatos (el cronograma y una ROM con un contador hacen ese papel). No hay tiristores, triacs, relés ni reguladores integrados."]:
     story.append(Paragraph(t, step, bulletText="•"))
 

@@ -805,7 +805,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Buses y bloques",
-        "Un cable grueso es un bus: lleva un número de 4 u 8 bits. «Número» lo introduce y «Visor» lo enseña; «Unir bits» y «Separar bits» pasan de cables sueltos a bus y al revés. Solo se unen terminales del mismo ancho. «Guardar como bloque» convierte el circuito en una pieza de «Mis bloques»: sus interruptores son las entradas y sus LED las salidas.",
+        "Un cable grueso es un bus: lleva un número de 2 a 16 bits (se colocan de 4 u 8; «Bits − +» cambia el ancho). «Número» lo introduce y «Visor» lo enseña; «Unir bits» y «Separar bits» pasan de cables sueltos a bus y al revés. Solo se unen terminales del mismo ancho. «Guardar como bloque» convierte el circuito en una pieza de «Mis bloques»: sus interruptores son las entradas y sus LED las salidas.",
     ),
     (
         "Memorias",
