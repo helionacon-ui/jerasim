@@ -20,6 +20,9 @@ abren los mismos archivos.
   cursores A/B, medidas y espectro. Sondas de tensión, diferencial y amperímetro.
 - **Listas de conexiones** al estilo SPICE (`.model`, `.subckt`, `K`, `E`, `G`, `X`), y apertura
   de esquemas `.asc` (convertidos a lista), listas `.cir` y modelos `.lib`.
+- **Ejemplos por asignatura** (38): siguen los temas de los Apuntes de Análisis de circuitos,
+  Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación
+  electrónica, Electrónica digital y Regulación automática, con enlace a la guía de cada tema.
 - **Deshacer/rehacer** en toda la app y duplicar piezas.
 - **Archivos** `.jsim` en la carpeta propia de la app (sin permisos), copia a Descargas/JeraSim,
   «Abrir con JeraSim» y cable USB.

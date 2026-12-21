@@ -645,6 +645,9 @@ pub fn unwrap_phase(deg: impl Iterator<Item = f64>) -> Vec<f64> {
     out
 }
 
+/// A pin of a part: (part id, pin).
+type PinRef = (u32, u8);
+
 /// A builder for the examples: parts by name, wires by "part.pin".
 struct Draw(Schematic);
 
@@ -836,5 +839,306 @@ pub fn examples() -> Vec<(&'static str, Schematic)> {
     d.probe("sal", 510.0, 100.0, (rl, 0));
     d.0.analysis = Analysis { kind: AnKind::Tran, stop: "80m".into(), ..Default::default() };
     out.push(("Transformador, rectificador y filtro", d.0));
+    out.extend(more_examples());
+    out
+}
+
+impl Draw {
+    fn new() -> Draw {
+        Draw(Schematic::default())
+    }
+    /// A ground joined to these pins.
+    fn ground(&mut self, x: f32, y: f32, pins: &[(u32, u8)]) {
+        let g = self.part(PartKind::Ground, x, y, 0, &[]);
+        for p in pins {
+            self.wire(*p, (g, 0));
+        }
+    }
+    fn wires(&mut self, list: &[(PinRef, PinRef)]) {
+        for (a, b) in list {
+            self.wire(*a, *b);
+        }
+    }
+    fn model(&mut self, id: u32, name: &str) {
+        if let Some(p) = self.0.part_mut(id) {
+            p.model = name.into();
+        }
+    }
+    fn done(mut self, kind: AnKind, set: impl FnOnce(&mut Analysis)) -> Schematic {
+        self.0.analysis.kind = kind;
+        set(&mut self.0.analysis);
+        self.0
+    }
+}
+
+/// Examples that follow the subjects' guides, topic by topic.
+fn more_examples() -> Vec<(&'static str, Schematic)> {
+    use PartKind as K;
+    let mut out = Vec::new();
+
+    // Current divider: 6 mA between 1k and 2k.
+    let mut d = Draw::new();
+    let i = d.part(K::Idc, 40.0, 100.0, 0, &["6m"]);
+    let a1 = d.part(K::Ammeter, 150.0, 40.0, 0, &[]);
+    let r1 = d.part(K::Resistor, 220.0, 120.0, 1, &["1k"]);
+    let a2 = d.part(K::Ammeter, 310.0, 40.0, 0, &[]);
+    let r2 = d.part(K::Resistor, 380.0, 120.0, 1, &["2k"]);
+    d.wires(&[((i, 0), (a1, 0)), ((i, 0), (a2, 0)), ((a1, 1), (r1, 0)), ((a2, 1), (r2, 0))]);
+    d.ground(210.0, 250.0, &[(i, 1), (r1, 1), (r2, 1)]);
+    d.probe("n", 100.0, 10.0, (i, 0));
+    out.push(("Divisor de corriente", d.done(AnKind::Op, |_| {})));
+
+    // Node voltages with two sources: Va = 5.5 V, Vb = 3.75 V.
+    let mut d = Draw::new();
+    let v = d.part(K::Vdc, 40.0, 110.0, 0, &["10"]);
+    let r1 = d.part(K::Resistor, 120.0, 60.0, 0, &["1k"]);
+    let r2 = d.part(K::Resistor, 210.0, 130.0, 1, &["2k"]);
+    let r3 = d.part(K::Resistor, 270.0, 60.0, 0, &["1k"]);
+    let r4 = d.part(K::Resistor, 360.0, 130.0, 1, &["1k"]);
+    let i = d.part(K::Idc, 440.0, 130.0, 0, &["2m"]);
+    d.wires(&[((v, 0), (r1, 0)), ((r1, 1), (r2, 0)), ((r1, 1), (r3, 0)), ((r3, 1), (r4, 0)), ((r3, 1), (i, 0))]);
+    d.ground(250.0, 260.0, &[(v, 1), (r2, 1), (r4, 1), (i, 1)]);
+    d.probe("a", 230.0, 10.0, (r1, 1));
+    d.probe("b", 380.0, 10.0, (r3, 1));
+    out.push(("Método de nudos con dos fuentes", d.done(AnKind::Op, |_| {})));
+
+    // RL: the current grows with L/R = 0.1 ms.
+    let mut d = Draw::new();
+    let v = d.part(K::Vpulse, 40.0, 100.0, 0, &["0", "10", "2m", "1m", "1u"]);
+    let r = d.part(K::Resistor, 120.0, 60.0, 0, &["100"]);
+    let a = d.part(K::Ammeter, 220.0, 50.0, 0, &[]);
+    let l = d.part(K::Inductor, 310.0, 120.0, 1, &["10m"]);
+    d.wires(&[((v, 0), (r, 0)), ((r, 1), (a, 0)), ((a, 1), (l, 0))]);
+    d.ground(190.0, 250.0, &[(v, 1), (l, 1)]);
+    d.probe("vL", 370.0, 60.0, (l, 0));
+    out.push(("Circuito RL: transitorio", d.done(AnKind::Tran, |a| a.stop = "2m".into())));
+
+    // Second order: an underdamped RLC answers a step with overshoot.
+    let mut d = Draw::new();
+    let v = d.part(K::Vpulse, 40.0, 100.0, 0, &["0", "1", "20m", "10m", "1u"]);
+    let r = d.part(K::Resistor, 120.0, 60.0, 0, &["20"]);
+    let l = d.part(K::Inductor, 220.0, 60.0, 0, &["10m"]);
+    let c = d.part(K::Capacitor, 330.0, 120.0, 1, &["1u"]);
+    d.wires(&[((v, 0), (r, 0)), ((r, 1), (l, 0)), ((l, 1), (c, 0))]);
+    d.ground(190.0, 250.0, &[(v, 1), (c, 1)]);
+    d.probe("ent", 100.0, 20.0, (v, 0));
+    d.probe("sal", 390.0, 60.0, (c, 0));
+    out.push(("Sistema de segundo orden (RLC) al escalón", d.done(AnKind::Tran, |a| a.stop = "5m".into())));
+
+    // The curve of a diode: current against voltage.
+    let mut d = Draw::new();
+    let v = d.part(K::Vdc, 40.0, 100.0, 0, &["1"]);
+    let r = d.part(K::Resistor, 120.0, 60.0, 0, &["10"]);
+    let a = d.part(K::Ammeter, 220.0, 50.0, 0, &[]);
+    let di = d.part(K::Diode, 310.0, 120.0, 1, &["2.5e-9", "1.75", "100"]);
+    d.model(di, "1N4148");
+    d.wires(&[((v, 0), (r, 0)), ((r, 1), (a, 0)), ((a, 1), (di, 0))]);
+    d.ground(190.0, 250.0, &[(v, 1), (di, 1)]);
+    d.probe("d", 370.0, 60.0, (di, 0));
+    out.push((
+        "Curva característica del diodo (barrido)",
+        d.done(AnKind::Dc, |a| {
+            a.source = "V1".into();
+            a.from = "0".into();
+            a.to = "2".into();
+        }),
+    ));
+
+    // Full-wave bridge with a filter.
+    let mut d = Draw::new();
+    let v = d.part(K::Vsine, 40.0, 110.0, 0, &["10", "50", "0"]);
+    let d1 = d.part(K::Diode, 170.0, 40.0, 0, &[]);
+    let d2 = d.part(K::Diode, 170.0, 90.0, 0, &[]);
+    let d3 = d.part(K::Diode, 170.0, 190.0, 2, &[]);
+    let d4 = d.part(K::Diode, 170.0, 240.0, 2, &[]);
+    let c = d.part(K::Capacitor, 330.0, 120.0, 1, &["100u"]);
+    let r = d.part(K::Resistor, 410.0, 120.0, 1, &["1k"]);
+    // Top of the source to D1 and D3, bottom to D2 and D4; cathodes of D1, D2 are the + rail.
+    d.wires(&[
+        ((v, 0), (d1, 0)),
+        ((v, 0), (d3, 1)),
+        ((v, 1), (d2, 0)),
+        ((v, 1), (d4, 1)),
+        ((d1, 1), (d2, 1)),
+        ((d1, 1), (c, 0)),
+        ((c, 0), (r, 0)),
+        ((d3, 0), (d4, 0)),
+    ]);
+    d.ground(360.0, 290.0, &[(d4, 0), (c, 1), (r, 1)]);
+    d.probe("sal", 470.0, 60.0, (r, 0));
+    let diff = d.part(K::ProbeDiff, 100.0, 220.0, 0, &[]);
+    if let Some(p) = d.0.part_mut(diff) {
+        p.label = "ent".into();
+    }
+    d.wires(&[((v, 0), (diff, 0)), ((v, 1), (diff, 1))]);
+    out.push(("Rectificador en puente con filtro", d.done(AnKind::Tran, |a| a.stop = "60m".into())));
+
+    // A LED and its resistor: about 10 mA from 5 V.
+    let mut d = Draw::new();
+    let v = d.part(K::Vdc, 40.0, 100.0, 0, &["5"]);
+    let r = d.part(K::Resistor, 120.0, 60.0, 0, &["330"]);
+    let a = d.part(K::Ammeter, 220.0, 50.0, 0, &[]);
+    let led = d.part(K::Led, 310.0, 120.0, 1, &["1e-18", "1.9", "0"]);
+    d.model(led, "LED-ROJO");
+    d.wires(&[((v, 0), (r, 0)), ((r, 1), (a, 0)), ((a, 1), (led, 0))]);
+    d.ground(190.0, 250.0, &[(v, 1), (led, 1)]);
+    d.probe("led", 370.0, 60.0, (led, 0));
+    out.push(("LED con resistencia limitadora", d.done(AnKind::Op, |_| {})));
+
+    // A transistor as a switch, bipolar and MOSFET.
+    for mos in [false, true] {
+        let mut d = Draw::new();
+        let vin = d.part(K::Vpulse, 40.0, 200.0, 0, &["0", "5", "1m", "0.5m", "1u"]);
+        let rb = d.part(K::Resistor, 160.0, 190.0, 0, &[if mos { "100" } else { "10k" }]);
+        let q = if mos { d.part(K::Nmos, 300.0, 170.0, 0, &["0.09", "2.1", "0"]) } else { d.part(K::Npn, 300.0, 170.0, 0, &["100", "1e-14", "1"]) };
+        let load = d.part(K::Resistor, 320.0, 20.0, 1, &[if mos { "100" } else { "220" }]);
+        let vcc = d.part(K::Vdc, 440.0, 80.0, 0, &[if mos { "12" } else { "5" }]);
+        d.wires(&[((vin, 0), (rb, 0)), ((rb, 1), (q, 1)), ((vcc, 0), (load, 0))]);
+        if mos {
+            d.model(q, "2N7000");
+            d.wire((load, 1), (q, 0));
+        } else {
+            let led = d.part(K::Led, 320.0, 95.0, 1, &["1e-18", "1.9", "0"]);
+            d.model(led, "LED-ROJO");
+            d.wires(&[((load, 1), (led, 0)), ((led, 1), (q, 0))]);
+        }
+        d.ground(320.0, 300.0, &[(q, 2), (vin, 1), (vcc, 1)]);
+        d.probe("ent", 100.0, 140.0, (vin, 0));
+        d.probe("sal", 400.0, 180.0, (q, 0));
+        out.push((
+            if mos { "MOSFET como interruptor" } else { "Transistor en conmutación (con LED)" },
+            d.done(AnKind::Tran, |a| a.stop = "3m".into()),
+        ));
+    }
+
+    // Non-inverting amplifier, ideal and with a real amplifier's bandwidth.
+    for real in [false, true] {
+        let mut d = Draw::new();
+        let vin = d.part(K::Vsine, 40.0, 170.0, 0, &["0.5", "1k", "0"]);
+        let u = d.part(K::OpAmp, 250.0, 100.0, 0, if real { &["2e5", "13.5", "3e6"] } else { &["100k", "13", "0"] });
+        let r1 = d.part(K::Resistor, 150.0, 110.0, 0, &["1k"]);
+        let r2 = d.part(K::Resistor, 260.0, 40.0, 0, &["10k"]);
+        if real {
+            d.model(u, "TL081");
+        }
+        d.wires(&[((vin, 0), (u, 1)), ((r2, 0), (u, 0)), ((r2, 1), (u, 2)), ((r1, 1), (u, 0))]);
+        d.ground(40.0, 290.0, &[(vin, 1)]);
+        // R1 goes from the inverting input to ground.
+        d.ground(90.0, 150.0, &[(r1, 0)]);
+        d.probe("ent", 100.0, 210.0, (vin, 0));
+        d.probe("sal", 390.0, 130.0, (u, 2));
+        if real {
+            out.push((
+                "Operacional real: ganancia y ancho de banda",
+                d.done(AnKind::Ac, |a| {
+                    a.f1 = "100".into();
+                    a.f2 = "10Meg".into();
+                }),
+            ));
+        } else {
+            out.push(("Amplificador no inversor (ganancia 11)", d.done(AnKind::Tran, |a| a.stop = "3m".into())));
+        }
+    }
+
+    // Inverting summer: −(v1 + v2).
+    let mut d = Draw::new();
+    let v1 = d.part(K::Vsine, 40.0, 30.0, 0, &["1", "1k", "0"]);
+    let v2 = d.part(K::Vdc, 40.0, 170.0, 0, &["1"]);
+    let r1 = d.part(K::Resistor, 150.0, 70.0, 0, &["10k"]);
+    let r2 = d.part(K::Resistor, 150.0, 130.0, 0, &["10k"]);
+    let u = d.part(K::OpAmp, 310.0, 100.0, 0, &[]);
+    let rf = d.part(K::Resistor, 320.0, 40.0, 0, &["10k"]);
+    d.wires(&[((v1, 0), (r1, 0)), ((v2, 0), (r2, 0)), ((r1, 1), (u, 0)), ((r2, 1), (u, 0)), ((rf, 0), (u, 0)), ((rf, 1), (u, 2))]);
+    d.ground(200.0, 290.0, &[(v1, 1), (v2, 1), (u, 1)]);
+    d.probe("sal", 450.0, 130.0, (u, 2));
+    out.push(("Sumador inversor", d.done(AnKind::Tran, |a| a.stop = "3m".into())));
+
+    // Integrator: a square wave in, a triangle out.
+    let mut d = Draw::new();
+    let vin = d.part(K::Vpulse, 40.0, 150.0, 0, &["-1", "1", "1m", "0.5m", "1u"]);
+    let r = d.part(K::Resistor, 140.0, 110.0, 0, &["10k"]);
+    let u = d.part(K::OpAmp, 290.0, 100.0, 0, &[]);
+    let c = d.part(K::Capacitor, 300.0, 40.0, 0, &["10n"]);
+    let rp = d.part(K::Resistor, 300.0, -10.0, 0, &["1Meg"]);
+    d.wires(&[((vin, 0), (r, 0)), ((r, 1), (u, 0)), ((c, 0), (u, 0)), ((c, 1), (u, 2)), ((rp, 0), (c, 0)), ((rp, 1), (c, 1))]);
+    d.ground(200.0, 290.0, &[(vin, 1), (u, 1)]);
+    d.probe("ent", 100.0, 80.0, (vin, 0));
+    d.probe("sal", 430.0, 130.0, (u, 2));
+    out.push(("Integrador (de cuadrada a triangular)", d.done(AnKind::Tran, |a| a.stop = "10m".into())));
+
+    // Comparator with hysteresis: thresholds at ±13·10k/110k = ±1.18 V.
+    let mut d = Draw::new();
+    let vin = d.part(K::Vtri, 40.0, 110.0, 0, &["5", "100", "0"]);
+    let u = d.part(K::OpAmp, 250.0, 100.0, 0, &[]);
+    let r1 = d.part(K::Resistor, 190.0, 190.0, 1, &["10k"]);
+    let r2 = d.part(K::Resistor, 270.0, 210.0, 0, &["100k"]);
+    d.wires(&[((vin, 0), (u, 0)), ((r1, 0), (u, 1)), ((r2, 0), (u, 1)), ((r2, 1), (u, 2))]);
+    d.ground(130.0, 300.0, &[(vin, 1), (r1, 1)]);
+    d.probe("ent", 100.0, 60.0, (vin, 0));
+    d.probe("sal", 390.0, 130.0, (u, 2));
+    out.push(("Comparador con histéresis (Schmitt)", d.done(AnKind::Tran, |a| a.stop = "20m".into())));
+
+    // First-order active low-pass: corner at 1/(2π·10k·10n) = 1.59 kHz.
+    let mut d = Draw::new();
+    let vin = d.part(K::Vsine, 40.0, 150.0, 0, &["1", "1k", "0"]);
+    let r = d.part(K::Resistor, 140.0, 110.0, 0, &["10k"]);
+    let u = d.part(K::OpAmp, 290.0, 100.0, 0, &[]);
+    let c = d.part(K::Capacitor, 300.0, 40.0, 0, &["10n"]);
+    let rf = d.part(K::Resistor, 300.0, -10.0, 0, &["10k"]);
+    d.wires(&[((vin, 0), (r, 0)), ((r, 1), (u, 0)), ((c, 0), (u, 0)), ((c, 1), (u, 2)), ((rf, 0), (c, 0)), ((rf, 1), (c, 1))]);
+    d.ground(200.0, 290.0, &[(vin, 1), (u, 1)]);
+    d.probe("sal", 430.0, 130.0, (u, 2));
+    out.push((
+        "Filtro activo paso bajo",
+        d.done(AnKind::Ac, |a| {
+            a.f1 = "10".into();
+            a.f2 = "100k".into();
+        }),
+    ));
+
+    // Class B output stage: the crossover distortion shows around zero.
+    let mut d = Draw::new();
+    let vin = d.part(K::Vsine, 40.0, 150.0, 0, &["3", "1k", "0"]);
+    let q1 = d.part(K::Npn, 260.0, 70.0, 0, &["100", "1e-14", "1"]);
+    let q2 = d.part(K::Pnp, 280.0, 200.0, 2, &["100", "1e-14", "1"]);
+    let rl = d.part(K::Resistor, 380.0, 160.0, 1, &["100"]);
+    let vp = d.part(K::Vdc, 480.0, 20.0, 0, &["12"]);
+    let vn = d.part(K::Vdc, 480.0, 220.0, 0, &["12"]);
+    d.wires(&[((vin, 0), (q1, 1)), ((vin, 0), (q2, 1)), ((q1, 2), (q2, 2)), ((q1, 2), (rl, 0)), ((vp, 0), (q1, 0)), ((vn, 1), (q2, 0))]);
+    d.ground(390.0, 320.0, &[(vin, 1), (rl, 1)]);
+    let g = d.part(K::Ground, 560.0, 140.0, 0, &[]);
+    d.wires(&[((vp, 1), (g, 0)), ((vn, 0), (g, 0))]);
+    d.probe("ent", 100.0, 100.0, (vin, 0));
+    d.probe("sal", 430.0, 110.0, (rl, 0));
+    out.push(("Etapa de salida en clase B (distorsión de cruce)", d.done(AnKind::Tran, |a| a.stop = "2m".into())));
+
+    // A transformer on its own: 10:1.
+    let mut d = Draw::new();
+    let v = d.part(K::Vsine, 40.0, 110.0, 0, &["325", "50", "0"]);
+    let t = d.part(K::Transformer, 150.0, 100.0, 0, &["10", "100m", "0.999"]);
+    let rl = d.part(K::Resistor, 280.0, 110.0, 1, &["100"]);
+    d.wires(&[((v, 0), (t, 0)), ((v, 1), (t, 1)), ((t, 2), (rl, 0)), ((t, 3), (rl, 1))]);
+    d.ground(50.0, 250.0, &[(v, 1)]);
+    d.ground(280.0, 250.0, &[(t, 3)]);
+    d.probe("prim", 100.0, 50.0, (v, 0));
+    d.probe("sec", 340.0, 80.0, (rl, 0));
+    out.push(("Transformador: relación de transformación", d.done(AnKind::Tran, |a| a.stop = "60m".into())));
+
+    // Phase-lead network: +56° at 528 Hz.
+    let mut d = Draw::new();
+    let v = d.part(K::Vsine, 40.0, 100.0, 0, &["1", "500", "0"]);
+    let r1 = d.part(K::Resistor, 150.0, 30.0, 0, &["10k"]);
+    let c = d.part(K::Capacitor, 150.0, 90.0, 0, &["100n"]);
+    let r2 = d.part(K::Resistor, 290.0, 130.0, 1, &["1k"]);
+    d.wires(&[((v, 0), (r1, 0)), ((v, 0), (c, 0)), ((r1, 1), (c, 1)), ((c, 1), (r2, 0))]);
+    d.ground(190.0, 260.0, &[(v, 1), (r2, 1)]);
+    d.probe("sal", 350.0, 80.0, (r2, 0));
+    out.push((
+        "Red de adelanto de fase",
+        d.done(AnKind::Ac, |a| {
+            a.f1 = "1".into();
+            a.f2 = "100k".into();
+        }),
+    ));
     out
 }

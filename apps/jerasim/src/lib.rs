@@ -57,6 +57,10 @@ pub trait Platform {
         false
     }
     fn pick_file(&self) {}
+    /// Opens a web page in the device's browser. False when the platform leaves it to egui.
+    fn open_url(&self, _url: &str) -> bool {
+        false
+    }
     /// A file just handed to the app via «Abrir con»/«Compartir», or picked with `pick_file`.
     fn take_opened_file(&self) -> Option<(String, Vec<u8>)> {
         None
@@ -665,14 +669,32 @@ impl App {
             }
             Dialog::Examples => {
                 centre(egui::Window::new("Ejemplos")).open(&mut open).show(ctx, |ui| {
-                    ui.set_width(ui.available_width().min(380.0));
-                    egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
+                    ui.set_width(ui.available_width().min(520.0));
+                    ui.label(
+                        RichText::new("Por asignatura, siguiendo los temas de los Apuntes. «Guía» abre la página del tema.").color(pal.dim).small(),
+                    );
+                    let mut link: Option<String> = None;
+                    egui::ScrollArea::vertical().max_height(440.0).show(ui, |ui| {
                         let mut last = "";
+                        let mut topic = "";
                         for (group, p) in jerasim_engine::examples() {
+                            let guide = jerasim_engine::guide(&p.name);
                             if group != last {
-                                ui.add_space(4.0);
-                                ui.label(RichText::new(group).strong());
+                                ui.add_space(8.0);
+                                ui.label(RichText::new(group).strong().size(17.0).color(pal.accent));
                                 last = group;
+                                topic = "";
+                            }
+                            if let Some(g) = &guide
+                                && g.topic != topic
+                            {
+                                topic = g.topic;
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(RichText::new(g.topic).color(pal.dim));
+                                    if ui.link("Guía").on_hover_text(&g.url).clicked() {
+                                        link = Some(g.url.clone());
+                                    }
+                                });
                             }
                             if ui.button(&p.name).clicked() {
                                 self.load_asking(p, String::new());
@@ -680,6 +702,13 @@ impl App {
                             }
                         }
                     });
+                    if let Some(url) = link {
+                        if !self.platform.open_url(&url) {
+                            ctx.open_url(egui::OpenUrl::new_tab(&url));
+                        }
+                        ctx.copy_text(url.clone());
+                        self.say(format!("Abriendo {url} (enlace copiado)"), false);
+                    }
                 });
             }
             Dialog::Help => {
@@ -754,6 +783,10 @@ const HELP: &[(&str, &str)] = &[
     (
         "Analógico",
         "Esquema: añade piezas, tócalas para cambiar su valor (4.7k, 100n, 2.2u, 1Meg) o girarlas, y une terminales tocando uno y luego otro. Hace falta una Tierra. Las sondas dicen qué tensiones se miden; el amperímetro, qué corrientes. Elige el análisis (punto de trabajo, transitorio, frecuencia o barrido) y pulsa Simular. En las gráficas, pasa el dedo para leer los valores. Lista de conexiones: el mismo circuito escrito línea a línea (R1 ent sal 1k), con .op, .tran, .ac o .dc.",
+    ),
+    (
+        "Ejemplos",
+        "Los ejemplos van por asignatura y por tema, en el orden de los Apuntes: Análisis de circuitos, Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación electrónica, Electrónica digital y Regulación automática. Junto a cada tema, «Guía» abre su página (pide la contraseña de los Apuntes).",
     ),
     (
         "Archivos",

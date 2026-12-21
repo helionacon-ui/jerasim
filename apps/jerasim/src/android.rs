@@ -28,6 +28,15 @@ impl crate::Platform for Activity {
     fn take_opened_file(&self) -> Option<(String, Vec<u8>)> {
         dl::take_new_opened(&self.0)
     }
+    fn open_url(&self, url: &str) -> bool {
+        match dl::open_url(&self.0, url) {
+            Ok(()) => true,
+            Err(e) => {
+                log::warn!("open_url: {e}");
+                false
+            }
+        }
+    }
 }
 
 /// Copies files to and from the device's public Download/JeraSim folder with MediaStore, so
@@ -237,6 +246,30 @@ mod dl {
         }
         env.call_method(is, "close", "()V", &[]).map_err(e2s)?;
         Ok(out)
+    }
+
+    /// Hands a web address to whatever app opens links (the browser): an ACTION_VIEW intent.
+    pub fn open_url(app: &AndroidApp, url: &str) -> Result<(), String> {
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.map_err(e2s)?;
+        let mut env = vm.attach_current_thread().map_err(e2s)?;
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+        let jurl = jstr(&mut env, url)?;
+        let uri = env
+            .call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[JValue::Object(&jurl)])
+            .map_err(e2s)?
+            .l()
+            .map_err(e2s)?;
+        let action = jstr(&mut env, "android.intent.action.VIEW")?;
+        let intent = env
+            .new_object("android/content/Intent", "(Ljava/lang/String;Landroid/net/Uri;)V", &[JValue::Object(&action), JValue::Object(&uri)])
+            .map_err(e2s)?;
+        let started = env.call_method(&activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)]);
+        if started.is_err() {
+            // No app for links, or the call threw: clear it so later calls still work.
+            let _ = env.exception_clear();
+            return Err("no hay ninguna app que abra enlaces".into());
+        }
+        Ok(())
     }
 
     fn string_of(env: &mut jni::JNIEnv, obj: JObject) -> Option<String> {

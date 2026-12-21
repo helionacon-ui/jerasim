@@ -128,7 +128,7 @@ fn design_equations_of_the_mealy_detector() {
 /// The generated circuit, clocked with the same inputs, gives what the machine gives.
 #[test]
 fn the_generated_circuit_behaves_as_the_machine() {
-    for name in ["(Mealy)", "(Moore)", "Contador"] {
+    for name in ["(Mealy)", "(Moore)", "Contador módulo"] {
         let m = example(name).fsm;
         for ff in [FlipFlop::D, FlipFlop::Jk, FlipFlop::T] {
             for enc in [Encoding::Binary, Encoding::Gray] {
@@ -614,11 +614,189 @@ fn the_newer_examples_give_what_they_should() {
         at(15.0)
     );
     // Transformer 10:1 from 100 V of peak: about 10 V on the secondary, 9 V and a bit after the diode.
-    let out = analog("Transformador").run().unwrap();
+    let out = analog("Transformador, rect").run().unwrap();
     let (t, sec) = trace(&out, "V(sec)");
     let (_, sal) = trace(&out, "V(sal)");
     let k = t.iter().position(|t| *t >= 0.04).unwrap();
     let peak = sec[k..].iter().cloned().fold(f64::MIN, f64::max);
     assert!(peak > 9.0 && peak < 10.3, "{peak}");
     assert!(sal[k..].iter().all(|v| *v > 7.5 && *v < 9.8), "{:?}", &sal[k..k + 3]);
+}
+
+// ---------------------------------------------------------------- the examples of the guides
+
+fn op_of(name: &str) -> Vec<(String, f64)> {
+    let mut s = analog(name);
+    s.analysis.kind = AnKind::Op;
+    let Output::Op { lines, .. } = s.run().unwrap() else { panic!() };
+    lines.into_iter().map(|(n, v)| (n, volts(&v))).collect()
+}
+
+fn line(lines: &[(String, f64)], name: &str) -> f64 {
+    lines.iter().find(|l| l.0 == name).unwrap_or_else(|| panic!("{name} in {lines:?}")).1
+}
+
+fn span(v: &[f64]) -> (f64, f64) {
+    v.iter().fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(*x), hi.max(*x)))
+}
+
+#[test]
+fn every_example_has_its_guide_and_runs() {
+    let all = examples();
+    assert!(all.len() >= 38, "{}", all.len());
+    for (subject, p) in &all {
+        let g = jerasim_engine::guide(&p.name).unwrap_or_else(|| panic!("no guide for {}", p.name));
+        assert_eq!(g.subject, *subject);
+        assert!(g.url.starts_with("https://helionacon-ui.github.io/") && g.url.ends_with(".html"));
+        if p.tool == jerasim_engine::Tool::Analog {
+            p.analog.run().unwrap_or_else(|e| panic!("{}: {e}", p.name));
+        }
+    }
+    // No two with the same name: they are opened by it.
+    let mut names: Vec<&str> = all.iter().map(|e| e.1.name.as_str()).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), all.len());
+}
+
+#[test]
+fn circuit_analysis_examples_match_the_hand_calculation() {
+    // Current divider: 6 mA splits 4 mA through 1k and 2 mA through 2k; the node sits at 4 V.
+    let l = op_of("Divisor de corriente");
+    assert!(close(line(&l, "I(A1)"), 4e-3, 1e-7) && close(line(&l, "I(A2)"), 2e-3, 1e-7) && close(line(&l, "V(n)"), 4.0, 1e-4), "{l:?}");
+    // Node voltages: 2.5·Va − Vb = 10 and −Va + 2·Vb = 2 → Va = 5.5 V, Vb = 3.75 V.
+    let l = op_of("Método de nudos");
+    assert!(close(line(&l, "V(a)"), 5.5, 1e-5) && close(line(&l, "V(b)"), 3.75, 1e-5), "{l:?}");
+    // RL: i = 0.1·(1 − e^(−t/0.1 ms)) A.
+    let out = analog("Circuito RL").run().unwrap();
+    let (t, i) = trace(&out, "I(A1)");
+    for k in [20, 50, 150] {
+        assert!(close(i[k], 0.1 * (1.0 - (-t[k] / 1e-4_f64).exp()), 6e-4), "{k}: {}", i[k]);
+    }
+    // Second order with damping 0.1: the overshoot is e^(−π·0.1/√0.99) = 73 %.
+    let out = analog("segundo orden").run().unwrap();
+    let (_, v) = trace(&out, "V(sal)");
+    assert!(close(span(v).1, 1.729, 0.02), "{}", span(v).1);
+    // The diode's curve: nothing below 0.4 V, tens of mA by 0.8 V.
+    let out = analog("Curva característica").run().unwrap();
+    let (_, vd) = trace(&out, "V(d)");
+    let (_, id) = trace(&out, "I(A1)");
+    let at = |v: f64| id[vd.iter().position(|x| *x >= v).unwrap()];
+    assert!(at(0.4) < 2e-4 && at(0.75) > 0.02, "{} {}", at(0.4), at(0.75));
+}
+
+#[test]
+fn electronics_examples_match_the_hand_calculation() {
+    // Bridge: 10 V of peak less two diodes; both half-waves charge the capacitor (100 Hz ripple).
+    let out = analog("Rectificador en puente").run().unwrap();
+    let (t, v) = trace(&out, "V(sal)");
+    let k = t.iter().position(|t| *t >= 0.03).unwrap();
+    let (lo, hi) = span(&v[k..]);
+    assert!(hi > 8.4 && hi < 9.0 && lo > 7.4, "{lo} {hi}");
+    let m = measure(&t[k..], &v[k..]).unwrap();
+    assert!(close(m.freq.unwrap(), 100.0, 6.0), "{:?}", m.freq);
+    // LED: about (5 − 1.8)/330 ≈ 10 mA.
+    let l = op_of("LED con resistencia");
+    assert!(close(line(&l, "I(A1)"), 9.7e-3, 8e-4) && close(line(&l, "V(led)"), 1.8, 0.15), "{l:?}");
+    // Switches: saturated near 0 V when driven, up at the supply when not.
+    let (lo, hi) = span(trace(&analog("Transistor en conmutación").run().unwrap(), "V(sal)").1);
+    assert!(lo < 0.25 && hi > 4.0, "{lo} {hi}");
+    let (lo, hi) = span(trace(&analog("MOSFET como interruptor").run().unwrap(), "V(sal)").1);
+    assert!(lo < 0.7 && close(hi, 12.0, 0.01), "{lo} {hi}");
+    // Non-inverting: 1 + 10k/1k = 11.
+    let out = analog("Amplificador no inversor").run().unwrap();
+    let (vi, vo) = (trace(&out, "V(ent)").1, trace(&out, "V(sal)").1);
+    assert!((0..vo.len()).step_by(41).all(|k| close(vo[k], 11.0 * vi[k], 0.01)));
+    // The same with a TL081: 20.8 dB flat, 3 dB down near 3 MHz / 11 = 273 kHz.
+    let out = analog("Operacional real").run().unwrap();
+    let (f, db) = trace(&out, "V(sal)");
+    let corner = f[db.iter().position(|d| *d < db[0] - 3.0).unwrap()];
+    assert!(close(db[0], 20.83, 0.05) && corner > 2.2e5 && corner < 3.3e5, "{} {corner}", db[0]);
+    // Summer: −(sin + 1): mean −1 V, 2 V peak to peak.
+    let out = analog("Sumador inversor").run().unwrap();
+    let (t, v) = trace(&out, "V(sal)");
+    let m = measure(t, v).unwrap();
+    assert!(close(m.mean, -1.0, 0.01) && close(m.max - m.min, 2.0, 0.01), "{m:?}");
+    // Integrator: ±1 V for 0.5 ms into 10k·10n → a triangle of 5 V peak to peak.
+    let out = analog("Integrador").run().unwrap();
+    let (_, v) = trace(&out, "V(sal)");
+    let (lo, hi) = span(&v[900..]);
+    assert!(close(hi - lo, 5.0, 0.35), "{}", hi - lo);
+    // Schmitt: the output is at a rail, and it changes when the input passes ±1.18 V.
+    let out = analog("Comparador con histéresis").run().unwrap();
+    let (vi, vo) = (trace(&out, "V(ent)").1, trace(&out, "V(sal)").1);
+    assert!(vo[50..].iter().filter(|v| v.abs() < 12.5).count() < 8);
+    let falls: Vec<f64> = (200..vo.len()).filter(|k| vo[k - 1] > 0.0 && vo[*k] < 0.0).map(|k| vi[k]).collect();
+    let rises: Vec<f64> = (200..vo.len()).filter(|k| vo[k - 1] < 0.0 && vo[*k] > 0.0).map(|k| vi[k]).collect();
+    assert!(!falls.is_empty() && falls.iter().all(|v| close(*v, 1.18, 0.15)), "{falls:?}");
+    assert!(!rises.is_empty() && rises.iter().all(|v| close(*v, -1.18, 0.15)), "{rises:?}");
+    // Active low-pass: unity gain, −3 dB at 1.59 kHz.
+    let out = analog("Filtro activo").run().unwrap();
+    let (f, db) = trace(&out, "V(sal)");
+    assert!(close(db[0], 0.0, 0.01) && close(db[f.iter().position(|f| *f >= 1591.5).unwrap()], -3.0, 0.2));
+    // Class B: follows less a diode drop, and gives nothing while the input is within ±0.4 V.
+    let out = analog("clase B").run().unwrap();
+    let (vi, vo) = (trace(&out, "V(ent)").1, trace(&out, "V(sal)").1);
+    assert!(close(span(vo).1, 2.3, 0.15) && close(span(vo).0, -2.3, 0.15), "{:?}", span(vo));
+    assert!(vi.iter().zip(vo).filter(|(i, _)| i.abs() < 0.4).all(|(_, o)| o.abs() < 0.03));
+    // Transformer 10:1 and the lead network: −20.8 dB at low frequency, +56° at 528 Hz.
+    let out = analog("Transformador: relación").run().unwrap();
+    assert!(close(span(&trace(&out, "V(sec)").1[500..]).1, 32.5, 1.0), "{:?}", span(trace(&out, "V(sec)").1));
+    let Output::Plot { x, traces, phase, .. } = analog("Red de adelanto").run().unwrap() else { panic!() };
+    let k = (0..x.len()).max_by(|a, b| phase[0].y[*a].total_cmp(&phase[0].y[*b])).unwrap();
+    assert!(close(traces[0].y[0], -20.83, 0.05) && close(phase[0].y[k], 56.4, 0.5) && close(x[k], 528.0, 30.0), "{} {}", phase[0].y[k], x[k]);
+}
+
+#[test]
+fn digital_examples_do_what_their_names_say() {
+    // Full adder: the two outputs are the sum of the three inputs in binary.
+    let t = truth_table(&example("Sumador completo").circuit).unwrap();
+    assert_eq!((t.inputs.clone(), t.outputs.clone()), (vec!["A".to_string(), "B".into(), "Cin".into()], vec!["Cout".to_string(), "S".into()]));
+    for (m, row) in t.rows.iter().enumerate() {
+        assert_eq!(row[0] as u32 * 2 + row[1] as u32, (m as u32).count_ones(), "{m}");
+    }
+    // Multiplexer: Y is the data input that S1 S0 point at.
+    let t = truth_table(&example("Multiplexor").circuit).unwrap();
+    assert_eq!(t.inputs, vec!["D0", "D1", "D2", "D3", "S0", "S1"]);
+    for (m, row) in t.rows.iter().enumerate() {
+        let (s0, s1) = (m >> 1 & 1, m & 1);
+        assert_eq!(row[0], m >> (5 - (s1 * 2 + s0)) & 1 == 1, "{m}");
+    }
+    // Shift register: a 1 at D walks through Q0, Q1, Q2, one clock each.
+    let mut c = example("Registro de desplazamiento").circuit;
+    c.comps[0].on = true;
+    let mut sim = Sim::new(&c);
+    let ffs: Vec<usize> = c.comps.iter().enumerate().filter(|(_, x)| x.kind == P::FfD).map(|(i, _)| i).collect();
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        sim.step(&c);
+        sim.step(&c);
+        seen.push(ffs.iter().map(|f| sim.state(*f)).collect::<Vec<_>>());
+    }
+    assert_eq!(seen, vec![vec![1, 0, 0], vec![1, 1, 0], vec![1, 1, 1]]);
+    // RAM: write 9 at address 1, look at address 0 and come back.
+    let mut c = example("RAM: escribir").circuit;
+    let sw = |c: &Circuit, name: &str| c.comps.iter().position(|x| x.label == name).unwrap();
+    for name in ["A0", "DI3", "DI0", "WE"] {
+        let i = sw(&c, name);
+        c.comps[i].on = true;
+    }
+    let mut sim = Sim::new(&c);
+    let clk = sw(&c, "CLK");
+    c.comps[clk].on = true;
+    sim.propagate(&c);
+    assert_eq!(sim.ram_words(0), &[0, 9, 0, 0]);
+    let a0 = sw(&c, "A0");
+    c.comps[a0].on = false;
+    sim.propagate(&c);
+    assert!(!sim.output(0, 0) && !sim.output(0, 3));
+    c.comps[a0].on = true;
+    sim.propagate(&c);
+    assert!(sim.output(0, 0) && sim.output(0, 3));
+    // Majority of three: AB + AC + BC.
+    let k = example("mayoría").kmap;
+    let (ones, _, dc) = logic::split(&k.cells);
+    let g = logic::minimize(3, &ones, &dc);
+    assert_eq!(logic::sop_text(&g, &vars(3)).split(" + ").count(), 3);
+    assert_eq!(g.iter().map(|x| x.literals(3)).sum::<u32>(), 6);
 }

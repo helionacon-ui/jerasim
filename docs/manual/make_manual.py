@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 0.3 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 0.4 · digital y analógica")
 
 
 def page(c, doc):
@@ -284,23 +284,21 @@ table([["Quiero…", "Cómo"],
 P("<b>En la versión web</b> no hay carpeta: <b>Guardar</b> descarga el archivo .jsim y <b>Abrir</b> deja elegir uno del dispositivo. Lo que tengas en pantalla se conserva en ese navegador.")
 P("La app no pide ningún permiso de almacenamiento. Lo que tengas en pantalla se conserva aunque cierres la app sin guardar, y si abres otro proyecto con cambios pendientes, pregunta antes. Cada guardado se escribe entero o no se escribe: un corte a medias no estropea el archivo. Se abren bien los archivos venidos de Windows.", note)
 
-H1("7. Ejemplos incluidos")
-table([["Grupo", "Ejemplo", "Qué enseña"],
-       ["Máquinas de estados", "Detector de 101 (Mealy)", "Tres estados, con solapamiento. Diseño: D1 = Q0·X', D0 = X, Z = Q1·X."],
-       ["Máquinas de estados", "Detector de 101 (Moore)", "Cuatro estados; la salida llega un flanco después."],
-       ["Máquinas de estados", "Contador módulo 4 arriba/abajo", "Dos salidas y una entrada de sentido."],
-       ["Circuitos combinacionales", "Semisumador", "XOR y AND; prueba la tabla de verdad."],
-       ["Memorias", "ROM con la tabla de cuadrados", "ROM 4×4 y display de 7 segmentos."],
-       ["Circuitos secuenciales", "Contador síncrono de 2 bits", "Biestables T y cronograma."],
-       ["Karnaugh", "Segmento «a» del display BCD", "Indiferencias: F = A + C + BD + B'D'."],
-       ["Analógica", "Divisor de tensión", "Punto de trabajo: 10 V entre dos resistencias iguales dan 5 V."],
-       ["Analógica", "Filtro RC paso bajo", "Escalón (63 % en R·C = 1 ms) y Bode (corte en 159 Hz)."],
-       ["Analógica", "Rectificador de media onda con filtro", "Diodo, condensador y rizado."],
-       ["Analógica", "Amplificador en emisor común", "Polarización y ganancia de un transistor NPN."],
-       ["Analógica", "Amplificador inversor con operacional", "Ganancia −10; con más entrada, satura."],
-       ["Analógica", "RLC serie: resonancia", "Pico en 1/(2π√(LC)) = 1,59 kHz."],
-       ["Analógica", "Regulador con Zener (barrido)", "La salida sigue a la entrada hasta que el Zener la fija en 5,1 V."],
-       ["Analógica", "Transformador, rectificador y filtro", "Relación 10:1 y sonda diferencial en el secundario."]], [0.25, 0.33, 0.42])
+H1("7. Ejemplos por asignatura")
+P("Los ejemplos siguen los temas de los Apuntes. En <b>Ejemplos</b> salen agrupados por asignatura y tema; junto a cada tema, <b>Guía</b> abre su página (pide la contraseña de los Apuntes). Todos se simulan tal cual se abren, y sus resultados están comprobados con el cálculo a mano.")
+import re as _re
+_src = open(os.path.join(ROOT, "crates", "engine", "src", "lib.rs"), encoding="utf-8").read()
+_src = _src[_src.index("const GUIDES"):]
+_rows = _re.findall(r'\("([^"]+)", "([^"]+)", "([^"]+)", "([^"]+)", "([^"]+)"\)', _src[:_src.index("];")])
+_subjects = []
+for _name, _subject, _repo, _page, _topic in _rows:
+    if _subject not in [x[0] for x in _subjects]:
+        _subjects.append((_subject, _repo))
+for _subject, _repo in _subjects:
+    H2(_subject)
+    P(f'Guía: <font color="#1f4fd1">https://helionacon-ui.github.io/{_repo}/</font> · repositorio: <font color="#1f4fd1">https://github.com/helionacon-ui/{_repo}</font>', small)
+    table([["Tema", "Ejemplo"]] + [[t, n] for n, sub, r, pg, t in _rows if sub == _subject], [0.5, 0.5])
+P("En el diálogo el nombre completo de cada ejemplo dice además qué enseña (por ejemplo «Amplificador no inversor (ganancia 11)»).", small)
 
 H1("8. Lo que todavía no hace")
 P("Para que no haya sorpresas, esto es lo que <b>no</b> hace esta versión:")

@@ -207,8 +207,196 @@ pub fn examples() -> Vec<(&'static str, Project)> {
         "Karnaugh",
         Project { name: "Segmento «a» del display BCD (con indiferencias)".into(), tool: Tool::Kmap, kmap: k, ..Default::default() },
     ));
+    // More of digital electronics, topic by topic.
+    let mut c = Circuit::default();
+    let (a, b, ci) = (c.add(P::Switch, [40.0, 40.0], "A"), c.add(P::Switch, [40.0, 130.0], "B"), c.add(P::Switch, [40.0, 240.0], "Cin"));
+    let (x1, x2) = (c.add(P::Xor(2), [200.0, 60.0], ""), c.add(P::Xor(2), [380.0, 80.0], ""));
+    let (a1, a2, o) = (c.add(P::And(2), [380.0, 180.0], ""), c.add(P::And(2), [200.0, 260.0], ""), c.add(P::Or(2), [540.0, 220.0], ""));
+    let (s, co) = (c.add(P::Led, [680.0, 80.0], "S"), c.add(P::Led, [680.0, 220.0], "Cout"));
+    for (from, to) in [
+        ((a, 0), (x1, 0)),
+        ((b, 0), (x1, 1)),
+        ((x1, 0), (x2, 0)),
+        ((ci, 0), (x2, 1)),
+        ((x1, 0), (a1, 0)),
+        ((ci, 0), (a1, 1)),
+        ((a, 0), (a2, 0)),
+        ((b, 0), (a2, 1)),
+        ((a1, 0), (o, 0)),
+        ((a2, 0), (o, 1)),
+        ((x2, 0), (s, 0)),
+        ((o, 0), (co, 0)),
+    ] {
+        c.connect(from, to);
+    }
+    out.push(("Circuitos combinacionales", Project { name: "Sumador completo".into(), tool: Tool::Circuit, circuit: c, ..Default::default() }));
+
+    let mut c = Circuit::default();
+    let mux = c.add(P::Mux(2), [260.0, 60.0], "");
+    for (pin, name) in ["D0", "D1", "D2", "D3", "S1", "S0"].iter().enumerate() {
+        let sw = c.add(P::Switch, [40.0 + if pin >= 4 { 80.0 } else { 0.0 }, 20.0 + 60.0 * pin as f32], name);
+        c.connect((sw, 0), (mux, pin as u8));
+    }
+    let y = c.add(P::Led, [440.0, 110.0], "Y");
+    c.connect((mux, 0), (y, 0));
+    out.push(("Circuitos combinacionales", Project { name: "Multiplexor de 4 a 1".into(), tool: Tool::Circuit, circuit: c, ..Default::default() }));
+
+    let mut c = Circuit::default();
+    let (d, clk) = (c.add(P::Switch, [40.0, 60.0], "D"), c.add(P::Clock, [40.0, 220.0], "CLK"));
+    let mut from = (d, 0);
+    for k in 0..3 {
+        let ff = c.add(P::FfD, [200.0 + 170.0 * k as f32, 50.0], &format!("Q{k}"));
+        let led = c.add(P::Led, [280.0 + 170.0 * k as f32, 200.0], &format!("Q{k}"));
+        c.connect(from, (ff, 0));
+        c.connect((clk, 0), (ff, 1));
+        c.connect((ff, 0), (led, 0));
+        from = (ff, 0);
+    }
+    out.push((
+        "Circuitos secuenciales",
+        Project { name: "Registro de desplazamiento de 3 bits".into(), tool: Tool::Circuit, circuit: c, ..Default::default() },
+    ));
+
+    let mut c = Circuit::default();
+    let ram = c.add(P::Ram { addr: 2, data: 4 }, [260.0, 40.0], "");
+    for (pin, name) in ["A1", "A0", "DI3", "DI2", "DI1", "DI0", "WE", "CLK"].iter().enumerate() {
+        let sw = c.add(P::Switch, [40.0 + if pin % 2 == 1 { 90.0 } else { 0.0 }, 10.0 + 50.0 * pin as f32], name);
+        c.connect((sw, 0), (ram, pin as u8));
+    }
+    let seg = c.add(P::Seg7, [480.0, 60.0], "");
+    for pin in 0..4 {
+        c.connect((ram, pin), (seg, pin));
+    }
+    out.push(("Memorias", Project { name: "RAM: escribir y leer".into(), tool: Tool::Circuit, circuit: c, ..Default::default() }));
+
+    let mut k = KmapDoc::new(3);
+    for m in [3, 5, 6, 7] {
+        k.cells[m] = logic::Val::One;
+    }
+    out.push(("Karnaugh", Project { name: "Función mayoría de tres entradas".into(), tool: Tool::Kmap, kmap: k, ..Default::default() }));
+
     for (name, analog) in schematic::examples() {
         out.push(("Analógica", Project { name: name.into(), tool: Tool::Analog, analog, ..Default::default() }));
     }
+    // Grouped by the subject whose guide each one follows.
+    for e in &mut out {
+        if let Some(g) = guide(&e.1.name) {
+            e.0 = g.subject;
+        }
+    }
+    let order = |subject: &str| GUIDES.iter().position(|g| g.1 == subject).unwrap_or(usize::MAX);
+    out.sort_by_key(|e| (order(e.0), GUIDES.iter().position(|g| e.1.name.starts_with(g.0)).unwrap_or(usize::MAX)));
     out
+}
+
+/// Where an example comes from: the subject, the topic of its guide and the page to read.
+pub struct Guide {
+    pub subject: &'static str,
+    pub topic: &'static str,
+    pub url: String,
+}
+
+/// For each example (by the start of its name): subject, repository of its guide, page, topic.
+const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
+    ("Divisor de tensión", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-02.html", "T2 Circuitos de corriente continua"),
+    ("Divisor de corriente", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-02.html", "T2 Circuitos de corriente continua"),
+    ("Método de nudos", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-03.html", "T3 Teoremas fundamentales en continua"),
+    ("RLC serie", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-05.html", "T5 R, L y C en alterna"),
+    ("Filtro RC", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-08.html", "T8 Régimen transitorio"),
+    ("Circuito RL", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-08.html", "T8 Régimen transitorio"),
+    ("Curva característica del diodo", "Análisis de circuitos", "An-lisis-de-circuitos", "tema-12.html", "T12 Elementos no lineales"),
+    ("Transformador: relación", "Electrotecnia", "Electrotecnia", "tema-02.html", "T2 Circuitos magnéticos y transformadores"),
+    (
+        "Rectificador de media onda",
+        "Fundamentos de electrónica industrial",
+        "Fundamentos-de-electr-nica-industrial",
+        "tema-02.html",
+        "T2 El diodo rectificador",
+    ),
+    (
+        "Rectificador en puente",
+        "Fundamentos de electrónica industrial",
+        "Fundamentos-de-electr-nica-industrial",
+        "tema-02.html",
+        "T2 El diodo rectificador",
+    ),
+    (
+        "Regulador con Zener",
+        "Fundamentos de electrónica industrial",
+        "Fundamentos-de-electr-nica-industrial",
+        "tema-03.html",
+        "T3 Otros diodos: zener, LED y fotodiodos",
+    ),
+    (
+        "LED con resistencia",
+        "Fundamentos de electrónica industrial",
+        "Fundamentos-de-electr-nica-industrial",
+        "tema-03.html",
+        "T3 Otros diodos: zener, LED y fotodiodos",
+    ),
+    (
+        "Transistor en conmutación",
+        "Fundamentos de electrónica industrial",
+        "Fundamentos-de-electr-nica-industrial",
+        "tema-04.html",
+        "T4 El transistor: BJT y MOSFET",
+    ),
+    (
+        "MOSFET como interruptor",
+        "Fundamentos de electrónica industrial",
+        "Fundamentos-de-electr-nica-industrial",
+        "tema-04.html",
+        "T4 El transistor: BJT y MOSFET",
+    ),
+    (
+        "Amplificador inversor con operacional",
+        "Fundamentos de electrónica industrial",
+        "Fundamentos-de-electr-nica-industrial",
+        "tema-05.html",
+        "T5 Amplificadores operacionales",
+    ),
+    ("Amplificador no inversor", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-02.html", "T2 El amplificador operacional ideal"),
+    ("Sumador inversor", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-03.html", "T3 Aplicaciones lineales del operacional"),
+    ("Integrador", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-03.html", "T3 Aplicaciones lineales del operacional"),
+    ("Comparador con histéresis", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-04.html", "T4 Aplicaciones no lineales"),
+    ("Operacional real", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-05.html", "T5 El amplificador operacional real"),
+    ("Filtro activo paso bajo", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-06.html", "T6 Diagramas de Bode y filtros"),
+    (
+        "Amplificador en emisor común",
+        "Electrónica analógica",
+        "Electr-nica-Anal-gica",
+        "tema-09.html",
+        "T9 Modelo en pequeña señal del BJT y del FET",
+    ),
+    ("Etapa de salida en clase B", "Electrónica analógica", "Electr-nica-Anal-gica", "tema-12.html", "T12 Amplificadores de potencia"),
+    (
+        "Transformador, rectificador y filtro",
+        "Diseño y simulación electrónica",
+        "Dise-o-y-simulaci-n-electr-nica",
+        "tema-02.html",
+        "T2 Fuentes de alimentación lineales",
+    ),
+    ("Segmento", "Electrónica digital", "Electr-nica-digital", "tema-0-3.html", "T3 Álgebra de Boole y mapas de Karnaugh"),
+    ("Función mayoría", "Electrónica digital", "Electr-nica-digital", "tema-0-3.html", "T3 Álgebra de Boole y mapas de Karnaugh"),
+    ("Semisumador", "Electrónica digital", "Electr-nica-digital", "tema-4-5.html", "T5 Funciones de la lógica combinacional"),
+    ("Sumador completo", "Electrónica digital", "Electr-nica-digital", "tema-4-5.html", "T5 Funciones de la lógica combinacional"),
+    ("Multiplexor de 4 a 1", "Electrónica digital", "Electr-nica-digital", "tema-4-5.html", "T5 Funciones de la lógica combinacional"),
+    ("ROM con la tabla", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T7 Memorias"),
+    ("RAM: escribir y leer", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T7 Memorias"),
+    ("Contador síncrono", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T8 Contadores"),
+    ("Registro de desplazamiento", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T9 Registros de desplazamiento"),
+    ("Detector de 101 (Mealy)", "Electrónica digital", "Electr-nica-digital", "tema-10-11.html", "T10 Circuitos secuenciales síncronos"),
+    ("Detector de 101 (Moore)", "Electrónica digital", "Electr-nica-digital", "tema-10-11.html", "T10 Circuitos secuenciales síncronos"),
+    ("Contador módulo 4", "Electrónica digital", "Electr-nica-digital", "tema-10-11.html", "T10 Circuitos secuenciales síncronos"),
+    ("Sistema de segundo orden", "Regulación automática", "Regulaci-n-autom-tica", "tema-05.html", "T5 Análisis temporal: primer y segundo orden"),
+    ("Red de adelanto de fase", "Regulación automática", "Regulaci-n-autom-tica", "tema-09.html", "T9 Compensadores de adelanto y atraso"),
+];
+
+/// The guide an example follows, by its name.
+pub fn guide(name: &str) -> Option<Guide> {
+    GUIDES.iter().find(|g| name.starts_with(g.0)).map(|g| Guide {
+        subject: g.1,
+        topic: g.4,
+        url: format!("https://helionacon-ui.github.io/{}/{}", g.2, g.3),
+    })
 }
