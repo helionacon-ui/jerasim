@@ -910,8 +910,8 @@ fn results(
                     for t in traces.iter().chain(phase.iter()) {
                         text.push_str(&format!(";{} ({})", t.name, t.unit));
                     }
-                    for k in 0..x.len() {
-                        text.push_str(&format!("\n{}", format!("{:.6e}", x[k]).replace('.', ",")));
+                    for (k, at) in x.iter().enumerate() {
+                        text.push_str(&format!("\n{}", format!("{at:.6e}").replace('.', ",")));
                         for t in traces.iter().chain(phase.iter()) {
                             text.push_str(&format!(";{}", format!("{:.6e}", t.y.get(k).copied().unwrap_or(f64::NAN)).replace('.', ",")));
                         }
