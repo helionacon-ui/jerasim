@@ -243,12 +243,21 @@ impl KmapUi {
             let text = if self.zeros { logic::pos_text(&groups, &doc.vars) } else { logic::sop_text(&groups, &doc.vars) };
             let cell = if env.touch { 56.0 } else { 50.0 };
             ui.add_space(4.0);
-            if let Some(m) = draw_map(ui, pal, &doc.vars, &doc.cells, &groups, cell)
+            // In an exercise the groups and the expression are hidden until «Ver solución».
+            let shown: &[Implicant] = if env.hide_solution { &[] } else { &groups };
+            if let Some(m) = draw_map(ui, pal, &doc.vars, &doc.cells, shown, cell)
                 && let Some(c) = doc.cells.get_mut(m as usize)
             {
                 *c = c.next();
             }
             ui.add_space(6.0);
+            if env.hide_solution {
+                ui.label(
+                    RichText::new("Ejercicio: agrupa tú y escribe el número de grupos en la ventana del ejercicio. «Ver solución» muestra aquí la expresión y los grupos.")
+                        .color(pal.dim),
+                );
+                return;
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("F =").size(20.0));
                 ui.label(RichText::new(&text).size(20.0).strong().color(pal.accent));

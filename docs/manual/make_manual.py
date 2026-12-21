@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 1.9 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 2.0 · digital y analógica")
 
 
 def page(c, doc):
@@ -439,7 +439,7 @@ steps(["Pulsa <b>Ejercicios</b> (barra de arriba; en el móvil, dentro de Archiv
        "<b>Comprobar</b> marca cada respuesta: «Bien» o «Revisa». Se da por buena con un 2 % de margen.",
        "<b>Ver solución</b> enseña los resultados. Con «Simular» y «Pasos del cálculo» ves además cómo salen.",
        "<b>Otros valores</b> te pone el mismo ejercicio con números nuevos, las veces que quieras."])
-P("Hay seis: divisor de tensión, divisor de corriente, resistencia equivalente, método de nudos, Thévenin de un puente y LED con su resistencia. Las respuestas las calcula el simulador con el circuito que hay en la hoja, así que si cambias una pieza, la corrección cambia con ella. La ventana se puede mover y plegar.", note)
+P("De <b>Análisis de circuitos</b> y electrónica: divisor de tensión, divisor de corriente, resistencia equivalente, método de nudos, Thévenin de un puente y LED con su resistencia. De <b>Electrónica digital</b>: «Simplificación por Karnaugh» (sale un mapa y cuentas los grupos de la suma de productos y del producto de sumas; mientras lo resuelves la página oculta la solución, y «Ver solución» la muestra) y «Contador de módulo» (dices qué valor marca el contador tras unos flancos de reloj). Las respuestas las calcula el simulador con lo que hay en la hoja, así que la corrección cambia con cada versión. La ventana se puede mover y plegar.", note)
 H1("9. Lo que todavía no hace")
 P("Para que no haya sorpresas, esto es lo que <b>no</b> hace esta versión:")
 for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, y solo con los símbolos básicos (sin operacionales ni símbolos propios). El conversor está probado con archivos escritos a mano siguiendo el formato, no con una colección de esquemas reales: si uno falla, dímelo. No abre archivos de Multisim (.ms14).",

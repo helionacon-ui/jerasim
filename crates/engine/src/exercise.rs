@@ -1,9 +1,11 @@
 //! Exercises that correct themselves: a circuit of the examples with other values each time,
 //! questions about it, and the answers worked out by the simulator itself.
 
-use crate::Project;
 use crate::analog::parse_value;
+use crate::circuit::{Kind, Sim};
+use crate::logic::Val;
 use crate::schematic::{AnKind, Output, PartKind};
+use crate::{Project, Tool};
 
 /// Where the right answer comes from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,6 +17,26 @@ pub enum Ask {
     Vth,
     Rth,
     Norton,
+    /// Digital: the number of groups of the minimal cover, grouping the ones (sum of products)
+    /// or the zeros (product of sums).
+    KmapGroups {
+        pos: bool,
+    },
+    /// Digital: the decimal value of the counter after this many clock edges from reset.
+    State {
+        clocks: u32,
+    },
+}
+
+/// What kind of exercise it is, which decides how its circuit and its answers are made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ExKind {
+    /// An analog schematic: built from an example, with some part values changed each time.
+    Analog,
+    /// A Karnaugh map of this many variables, filled at random each time.
+    Karnaugh { vars: usize },
+    /// A counter circuit (from an example) with its modulo changed each time.
+    Counter,
 }
 
 pub struct Question {
@@ -28,6 +50,7 @@ pub struct Question {
 pub struct Exercise {
     pub name: &'static str,
     pub subject: &'static str,
+    pub kind: ExKind,
     pub statement: &'static str,
     /// The example it is built on (the start of its name).
     pub example: &'static str,
@@ -46,6 +69,7 @@ pub const EXERCISES: &[Exercise] = &[
     Exercise {
         name: "Divisor de tensión",
         subject: "Análisis de circuitos",
+        kind: ExKind::Analog,
         statement: "Dos resistencias en serie con una fuente. Calcula la tensión de salida (en R2), la corriente que circula y la potencia que disipa R2.",
         example: "Divisor de tensión",
         vary: &[("V1", &["5", "9", "10", "12", "24"]), ("R1", R), ("R2", R)],
@@ -58,6 +82,7 @@ pub const EXERCISES: &[Exercise] = &[
     Exercise {
         name: "Divisor de corriente",
         subject: "Análisis de circuitos",
+        kind: ExKind::Analog,
         statement: "Una fuente de corriente alimenta dos resistencias en paralelo. Calcula la corriente por cada una y la tensión del nudo.",
         example: "Divisor de corriente",
         vary: &[("I1", &["3m", "6m", "10m", "20m"]), ("R1", R), ("R2", R)],
@@ -70,6 +95,7 @@ pub const EXERCISES: &[Exercise] = &[
     Exercise {
         name: "Resistencia equivalente",
         subject: "Análisis de circuitos",
+        kind: ExKind::Analog,
         statement: "R1 está en serie con el paralelo de R2 y R3. Calcula la resistencia que mide el multímetro.",
         example: "Multímetro: resistencia equivalente",
         vary: &[("R1", R), ("R2", R), ("R3", R)],
@@ -78,6 +104,7 @@ pub const EXERCISES: &[Exercise] = &[
     Exercise {
         name: "Método de nudos",
         subject: "Análisis de circuitos",
+        kind: ExKind::Analog,
         statement: "Plantea las ecuaciones de los nudos a y b y resuélvelas. Con «Pasos del cálculo» puedes comparar tus ecuaciones con las de la app.",
         example: "Método de nudos",
         vary: &[("V1", &["5", "10", "12"]), ("R2", R), ("R4", R), ("I1", &["1m", "2m", "3m", "5m"])],
@@ -86,6 +113,7 @@ pub const EXERCISES: &[Exercise] = &[
     Exercise {
         name: "Thévenin de un puente",
         subject: "Análisis de circuitos",
+        kind: ExKind::Analog,
         statement: "Halla el equivalente Thévenin del puente visto desde los puntos de la sonda «ab» (el + a la izquierda), y la corriente de Norton.",
         example: "Equivalente Thévenin",
         vary: &[("V1", &["5", "10", "12"]), ("R1", R), ("R2", R), ("R3", R), ("R4", R)],
@@ -98,45 +126,127 @@ pub const EXERCISES: &[Exercise] = &[
     Exercise {
         name: "LED con su resistencia",
         subject: "Fundamentos de electrónica industrial",
+        kind: ExKind::Analog,
         statement: "Calcula la corriente por el LED tomando 1,8 V de caída en él. Se da por buena con un 10 % de margen, porque el LED de la app no cae 1,8 V exactos.",
         example: "LED con resistencia",
         vary: &[("V1", &["5", "9", "12"]), ("R1", &["220", "330", "470", "680", "1k"])],
         questions: &[Question { text: "Corriente por el LED", unit: "A", ask: Ask::Op("I(R1)", 1.0), tolerance: 0.1 }],
+    },
+    Exercise {
+        name: "Simplificación por Karnaugh",
+        subject: "Electrónica digital",
+        kind: ExKind::Karnaugh { vars: 4 },
+        statement: "Simplifica la función del mapa y cuenta los grupos de la expresión mínima. No cambies el mapa; «Ver solución» da la expresión y, en la página, «Montar circuito» la lleva a un esquema.",
+        example: "",
+        vary: &[],
+        questions: &[
+            q("Grupos de la suma de productos (agrupando unos)", "", Ask::KmapGroups { pos: false }),
+            q("Grupos del producto de sumas (agrupando ceros)", "", Ask::KmapGroups { pos: true }),
+        ],
+    },
+    Exercise {
+        name: "Contador de módulo",
+        subject: "Electrónica digital",
+        kind: ExKind::Counter,
+        statement: "El contador va de 0 a LIM y vuelve a 0 (módulo LIM+1). Mira el valor de LIM en el esquema (la pieza «Número»). Partiendo de 0, ¿qué valor marca tras 9 flancos de reloj?",
+        example: "Contador de módulo ajustable",
+        vary: &[],
+        questions: &[q("Valor tras 9 flancos de reloj", "", Ask::State { clocks: 9 })],
     },
 ];
 
 impl Exercise {
     /// The circuit to work on; `seed` picks the values, so each try is a different problem.
     pub fn project(&self, seed: u32) -> Option<Project> {
-        let mut p = crate::examples().into_iter().map(|e| e.1).find(|p| p.name.starts_with(self.example))?;
-        p.name = format!("Ejercicio: {}", self.name);
-        p.analog.analysis.kind = AnKind::Op;
-        // The notes of the example may give the way away.
-        p.analog.parts.retain(|x| x.kind != PartKind::Text);
+        // A small generator of its own, so the same seed gives the same problem anywhere.
         let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(0x9E37_79B9);
-        for (label, values) in self.vary {
-            // A small generator of its own: the same seed gives the same problem anywhere.
+        let mut next = || {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let pick = values[(state >> 16) as usize % values.len()];
-            if let Some(part) = p.analog.parts.iter_mut().find(|x| x.label == *label)
-                && let Some(first) = part.params.first_mut()
-            {
-                *first = pick.to_string();
+            state >> 16
+        };
+        match self.kind {
+            ExKind::Analog => {
+                let mut p = crate::examples().into_iter().map(|e| e.1).find(|p| p.name.starts_with(self.example))?;
+                p.name = format!("Ejercicio: {}", self.name);
+                p.analog.analysis.kind = AnKind::Op;
+                // The notes of the example may give the way away.
+                p.analog.parts.retain(|x| x.kind != PartKind::Text);
+                for (label, values) in self.vary {
+                    let pick = values[next() as usize % values.len()];
+                    if let Some(part) = p.analog.parts.iter_mut().find(|x| x.label == *label)
+                        && let Some(first) = part.params.first_mut()
+                    {
+                        *first = pick.to_string();
+                    }
+                }
+                Some(p)
+            }
+            ExKind::Karnaugh { vars } => {
+                let mut doc = crate::KmapDoc::new(vars);
+                let n = doc.cells.len();
+                // Fill at random, but reject the trivial ones so the exercise is worth doing.
+                for _ in 0..200 {
+                    for cell in doc.cells.iter_mut() {
+                        *cell = match next() % 10 {
+                            0 => Val::X,
+                            1..=5 => Val::One,
+                            _ => Val::Zero,
+                        };
+                    }
+                    let ones = doc.cells.iter().filter(|c| **c == Val::One).count();
+                    let zeros = doc.cells.iter().filter(|c| **c == Val::Zero).count();
+                    if ones >= 4 && zeros >= 4 && n - ones - zeros <= 3 {
+                        break;
+                    }
+                }
+                Some(Project { name: format!("Ejercicio: {}", self.name), tool: Tool::Kmap, kmap: doc, ..Default::default() })
+            }
+            ExKind::Counter => {
+                let mut p = crate::examples().into_iter().map(|e| e.1).find(|p| p.name.starts_with(self.example))?;
+                p.name = format!("Ejercicio: {}", self.name);
+                let lim = [5u32, 6, 7, 8, 10, 12][next() as usize % 6];
+                if let Some(c) = p.circuit.comps.iter_mut().find(|x| x.label == "LIM") {
+                    c.mem = vec![lim];
+                }
+                Some(p)
             }
         }
-        Some(p)
     }
 
-    /// The right answer to each question, for the circuit as it is now.
+    /// The right answer to each question, for the exercise as it is now.
     pub fn answers(&self, project: &Project) -> Result<Vec<f64>, String> {
-        let s = &project.analog;
-        let mut op = s.clone();
-        op.analysis.kind = AnKind::Op;
-        op.analysis.step_part.clear();
-        let Output::Op { lines, .. } = op.run()? else { return Err("no se pudo calcular el punto de trabajo".into()) };
+        // The analog operating point, worked out once if any question needs it.
+        let lines = if self.questions.iter().any(|q| matches!(q.ask, Ask::Op(..) | Ask::Vth | Ask::Rth | Ask::Norton)) {
+            let mut op = project.analog.clone();
+            op.analysis.kind = AnKind::Op;
+            op.analysis.step_part.clear();
+            match op.run()? {
+                Output::Op { lines, .. } => lines,
+                _ => return Err("no se pudo calcular el punto de trabajo".into()),
+            }
+        } else {
+            Vec::new()
+        };
         let thevenin = || {
-            let probe = s.parts.iter().find(|p| p.kind == PartKind::ProbeDiff).ok_or("falta la sonda diferencial")?;
-            s.thevenin_values((probe.id, 0), (probe.id, 1))
+            let probe = project.analog.parts.iter().find(|p| p.kind == PartKind::ProbeDiff).ok_or("falta la sonda diferencial")?;
+            project.analog.thevenin_values((probe.id, 0), (probe.id, 1))
+        };
+        let kmap_groups = |pos: bool| {
+            let (ones, zeros, dc) = crate::logic::split(&project.kmap.cells);
+            crate::logic::minimize(project.kmap.vars.len(), if pos { &zeros } else { &ones }, &dc).len() as f64
+        };
+        let counter_state = |clocks: u32| -> Result<f64, String> {
+            let c = &project.circuit;
+            let idx = c
+                .comps
+                .iter()
+                .position(|x| matches!(x.kind, Kind::CountBus(_) | Kind::Counter(_) | Kind::RegBus(_) | Kind::UpDown(_)))
+                .ok_or("el circuito no tiene un contador")?;
+            let mut sim = Sim::new(c);
+            for _ in 0..clocks * 2 {
+                sim.step(c);
+            }
+            Ok(sim.state(idx) as f64)
         };
         self.questions
             .iter()
@@ -148,6 +258,8 @@ impl Exercise {
                 Ask::Vth => thevenin().map(|t| t.0),
                 Ask::Rth => thevenin().map(|t| t.1),
                 Ask::Norton => thevenin().map(|t| t.0 / t.1),
+                Ask::KmapGroups { pos } => Ok(kmap_groups(pos)),
+                Ask::State { clocks } => counter_state(clocks),
             })
             .collect()
     }

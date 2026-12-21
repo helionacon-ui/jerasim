@@ -98,6 +98,8 @@ pub(crate) struct Env<'a> {
     pub goto: &'a mut Option<Tool>,
     /// The user's own models and parts.
     pub library: &'a mut jerasim_engine::userlib::UserLib,
+    /// In a Karnaugh exercise not yet revealed: hide the minimal solution on the page.
+    pub hide_solution: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -412,7 +414,7 @@ impl App {
                         if ui.add(egui::TextEdit::singleline(&mut practice.given[k]).hint_text("resultado").desired_width(80.0)).changed() {
                             practice.marks[k] = None;
                         }
-                        ui.label(format!("{} ({})", question.text, question.unit));
+                        ui.label(if question.unit.is_empty() { question.text.to_string() } else { format!("{} ({})", question.text, question.unit) });
                         match (practice.checked, practice.marks[k]) {
                             (true, Some(true)) => ui.colored_label(pal.ok, "Bien"),
                             (true, Some(false)) => ui.colored_label(pal.error, "Revisa"),
@@ -446,7 +448,12 @@ impl App {
                         ui.separator();
                         for (question, v) in ex.questions.iter().zip(right) {
                             ui.label(
-                                RichText::new(format!("{} = {}", question.text, jerasim_engine::analog::format_value(*v, question.unit))).monospace(),
+                                RichText::new(if question.unit.is_empty() {
+                                    format!("{} = {}", question.text, v.round())
+                                } else {
+                                    format!("{} = {}", question.text, jerasim_engine::analog::format_value(*v, question.unit))
+                                })
+                                .monospace(),
                             );
                         }
                         ui.label(
@@ -1080,7 +1087,7 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "Ejercicios",
-        "«Ejercicios» abre un problema con valores distintos cada vez. Calcula a mano, escribe cada resultado (4.7k, 2.5m…) y pulsa «Comprobar»: la app marca cada respuesta. «Ver solución» enseña los resultados y «Otros valores» te pone el mismo problema con números nuevos.",
+        "«Ejercicios» abre un problema con valores distintos cada vez. Calcula a mano, escribe cada resultado (4.7k, 2.5m…) y pulsa «Comprobar»: la app marca cada respuesta. «Ver solución» enseña los resultados y «Otros valores» te pone el mismo problema con números nuevos. Hay de Análisis de circuitos y de Electrónica digital (Karnaugh y contador).",
     ),
     (
         "Estudiar y entregar",
@@ -1168,7 +1175,16 @@ impl eframe::App for App {
                     ui.horizontal_wrapped(|ui| self.tabs(ui));
                 });
             }
-            let mut env = Env { pal: &pal, skin, touch: self.touch, wide, say: &mut say, goto: &mut goto, library: &mut self.library };
+            // While a Karnaugh exercise is open and unsolved, the page must not give the answer.
+            let hide_solution = self
+                .practice
+                .as_ref()
+                .filter(|pr| pr.solution.is_none())
+                .and_then(|pr| jerasim_engine::exercise::EXERCISES.get(pr.index))
+                .is_some_and(|ex| {
+                    matches!(ex.kind, jerasim_engine::exercise::ExKind::Karnaugh { .. }) && self.project.name == format!("Ejercicio: {}", ex.name)
+                });
+            let mut env = Env { pal: &pal, skin, touch: self.touch, wide, say: &mut say, goto: &mut goto, library: &mut self.library, hide_solution };
             match self.tab {
                 Tab::Circuit => self.circuit.show(ui, &mut self.project, &mut env),
                 Tab::Fsm => self.fsm.show(ui, &mut self.project, &mut env),

@@ -1666,3 +1666,41 @@ fn the_users_library_gives_models_and_parts_of_their_own() {
     assert!(s.run().is_ok());
     assert_eq!(serde_json::from_str::<Schematic>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
 }
+
+#[test]
+fn the_digital_exercises_generate_and_correct_themselves() {
+    use jerasim_engine::exercise::{EXERCISES, ExKind, check};
+    let digital: Vec<_> = EXERCISES.iter().filter(|e| e.subject == "Electrónica digital").collect();
+    assert!(digital.len() >= 2, "there should be digital exercises");
+    for ex in &digital {
+        // Six seeds all make a solvable problem; the answers are whole, finite numbers.
+        let answers: Vec<Vec<f64>> = (0..6).map(|s| ex.answers(&ex.project(s).unwrap()).unwrap()).collect();
+        for a in &answers {
+            assert_eq!(a.len(), ex.questions.len());
+            assert!(a.iter().all(|v| v.is_finite() && *v >= 0.0 && (v.fract()).abs() < 1e-9), "{}: {a:?}", ex.name);
+        }
+        // Different seeds give different problems at least sometimes.
+        assert!(answers.iter().any(|a| *a != answers[0]), "{} never changes", ex.name);
+        // The same seed is reproducible.
+        assert_eq!(ex.answers(&ex.project(2).unwrap()).unwrap(), answers[2]);
+    }
+    // Karnaugh: on a map built by hand, the counts match a hand simplification.
+    let karnaugh = digital.iter().find(|e| matches!(e.kind, ExKind::Karnaugh { .. })).unwrap();
+    let mut p = karnaugh.project(0).unwrap();
+    // F = 1 only on the four minterms with A=1,B=1 (a 4-cell group): one product term, A·B.
+    for (m, cell) in p.kmap.cells.iter_mut().enumerate() {
+        *cell = if (m >> 3) & 1 == 1 && (m >> 2) & 1 == 1 { Val::One } else { Val::Zero };
+    }
+    let a = karnaugh.answers(&p).unwrap();
+    assert_eq!(a[0], 1.0, "one group of ones (A·B)");
+    // Counter: after 9 clocks the value is 9 mod (LIM+1); for LIM=5 that is 3.
+    let counter = digital.iter().find(|e| matches!(e.kind, ExKind::Counter)).unwrap();
+    let mut p = counter.project(0).unwrap();
+    for c in p.circuit.comps.iter_mut().filter(|c| c.label == "LIM") {
+        c.mem = vec![5];
+    }
+    assert_eq!(counter.answers(&p).unwrap()[0], 3.0);
+    // And the grader accepts the exact integer, rejects a wrong one.
+    assert_eq!(check("3", 3.0, 0.02), Some(true));
+    assert_eq!(check("4", 3.0, 0.02), Some(false));
+}
