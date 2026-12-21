@@ -9,7 +9,9 @@ abren los mismos archivos.
 
 - **Circuito**: puertas, biestables D/JK/T/SR, latch, multiplexores, decodificadores, sumador,
   contador, registro, ROM y RAM, display de 7 segmentos. Simulación en vivo, reloj paso a paso o
-  continuo, cronograma, tabla de verdad y cables que se enrutan solos.
+  continuo, cronograma con cursor, tabla de verdad y cables que se enrutan solos. Buses de 4 y
+  8 bits (número, visor, sumador, comparador, multiplexor, registro, contador con carga) y
+  bloques propios: un circuito guardado como pieza para usarlo dentro de otros.
 - **Máquina de estados**: Moore y Mealy. Diagrama, tabla, simulación de una secuencia, conversión
   entre ambas, reducción de estados y diseño completo hasta el circuito.
 - **Karnaugh**: de 2 a 6 variables, con indiferencias y los grupos explicados uno a uno.
@@ -20,7 +22,7 @@ abren los mismos archivos.
   cursores A/B, medidas y espectro. Sondas de tensión, diferencial y amperímetro.
 - **Listas de conexiones** al estilo SPICE (`.model`, `.subckt`, `K`, `E`, `G`, `X`), y apertura
   de esquemas `.asc` (convertidos a lista), listas `.cir` y modelos `.lib`.
-- **Ejemplos por asignatura** (38): siguen los temas de los Apuntes de Análisis de circuitos,
+- **Ejemplos por asignatura** (41): siguen los temas de los Apuntes de Análisis de circuitos,
   Electrotecnia, Fundamentos de electrónica industrial, Electrónica analógica, Diseño y simulación
   electrónica, Electrónica digital y Regulación automática, con enlace a la guía de cada tema.
 - **Edición**: deshacer/rehacer, selección múltiple (tocando o con recuadro), mover en grupo,
@@ -32,8 +34,8 @@ abren los mismos archivos.
 
 Los `.asc` no se redibujan (pasan a lista) y solo con símbolos básicos; no abre archivos de
 Multisim; los modelos son los sencillos de clase, así que de un `.model` de fabricante solo se
-usan los parámetros que esos modelos tienen. No mezcla digital y analógico en un circuito, ni
-tiene buses o subcircuitos digitales. El manual lo detalla en su último capítulo.
+usan los parámetros que esos modelos tienen. No mezcla digital y analógico en un circuito; los
+buses digitales son de 4 u 8 bits. El manual lo detalla en su último capítulo.
 
 ## Manual
 

@@ -766,7 +766,11 @@ impl App {
 const HELP: &[(&str, &str)] = &[
     (
         "Circuito",
-        "Añade componentes y arrástralos. Para unir: toca una salida (a la derecha de la pieza) y luego una entrada (a la izquierda), o arrastra de una a otra. Toca una entrada para quitarle el cable. Los interruptores cambian al tocarlos y el circuito responde al momento; los cables a 1 cambian de color. «Paso» avanza medio periodo de reloj, «▶ Reloj» lo deja correr. El cronograma dibuja relojes, interruptores y LED. «Tabla de verdad» analiza un circuito combinacional y lo lleva a Karnaugh.",
+        "Añade componentes y arrástralos. Para unir: toca una salida (a la derecha de la pieza) y luego una entrada (a la izquierda), o arrastra de una a otra. Toca una entrada para quitarle el cable. Los interruptores cambian al tocarlos y el circuito responde al momento; los cables a 1 cambian de color. «Paso» avanza medio periodo de reloj, «▶ Reloj» lo deja correr. El cronograma dibuja relojes, interruptores y LED; pasa el dedo para leer todas las señales en un instante. «Tabla de verdad» analiza un circuito combinacional y lo lleva a Karnaugh.",
+    ),
+    (
+        "Buses y bloques",
+        "Un cable grueso es un bus: lleva un número de 4 u 8 bits. «Número» lo introduce y «Visor» lo enseña; «Unir bits» y «Separar bits» pasan de cables sueltos a bus y al revés. Solo se unen terminales del mismo ancho. «Guardar como bloque» convierte el circuito en una pieza de «Mis bloques»: sus interruptores son las entradas y sus LED las salidas.",
     ),
     (
         "Memorias",

@@ -1,5 +1,6 @@
-//! Logic circuits: gates, flip-flops, the usual medium-scale blocks and memories, wired pin to
-//! pin, and their simulation step by step with a record of the signals (the timing diagram).
+//! Logic circuits: gates, flip-flops, the usual medium-scale blocks, memories, buses (wires of
+//! several bits) and circuits used as parts of others, wired pin to pin, and their simulation
+//! step by step with a record of the signals (the timing diagram).
 
 use serde::{Deserialize, Serialize};
 
@@ -42,27 +43,53 @@ pub enum Kind {
         addr: u8,
         data: u8,
     },
+    /// A shift register: the serial input goes into Q0 and everything moves up.
+    ShiftReg(u8),
+    /// A counter that goes up or down.
+    UpDown(u8),
+    /// Bits into a bus, and a bus into bits.
+    Join(u8),
+    Split(u8),
+    /// A number set by hand, out on a bus.
+    Number(u8),
+    /// Shows the number on a bus.
+    Hex(u8),
+    /// On buses: adder, comparator, 2-to-1 multiplexer, register with enable, and a counter
+    /// that loads, counts up or down and clears.
+    AddBus(u8),
+    Compare(u8),
+    MuxBus(u8),
+    RegBus(u8),
+    CountBus(u8),
+    /// A circuit used as a part: its switches are the inputs and its LEDs the outputs.
+    Sub {
+        ins: u8,
+        outs: u8,
+    },
 }
 
 fn bus(prefix: &str, n: u8) -> Vec<String> {
     (0..n).rev().map(|i| format!("{prefix}{i}")).collect()
 }
 
+fn names(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| x.to_string()).collect()
+}
+
 impl Kind {
     /// The names of the input pins, top to bottom.
     pub fn inputs(&self) -> Vec<String> {
-        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         match *self {
-            Kind::Switch | Kind::Clock | Kind::Zero | Kind::One => vec![],
-            Kind::Led => s(&[""]),
-            Kind::Seg7 => s(&["8", "4", "2", "1"]),
+            Kind::Switch | Kind::Clock | Kind::Zero | Kind::One | Kind::Number(_) => vec![],
+            Kind::Led => names(&[""]),
+            Kind::Seg7 => names(&["8", "4", "2", "1"]),
             Kind::And(n) | Kind::Or(n) | Kind::Nand(n) | Kind::Nor(n) | Kind::Xor(n) | Kind::Xnor(n) => vec![String::new(); n.max(2) as usize],
-            Kind::Not | Kind::Buf => s(&[""]),
-            Kind::FfD => s(&["D", "CLK"]),
-            Kind::FfJk => s(&["J", "CLK", "K"]),
-            Kind::FfT => s(&["T", "CLK"]),
-            Kind::FfSr => s(&["S", "CLK", "R"]),
-            Kind::LatchD => s(&["D", "EN"]),
+            Kind::Not | Kind::Buf => names(&[""]),
+            Kind::FfD => names(&["D", "CLK"]),
+            Kind::FfJk => names(&["J", "CLK", "K"]),
+            Kind::FfT => names(&["T", "CLK"]),
+            Kind::FfSr => names(&["S", "CLK", "R"]),
+            Kind::LatchD => names(&["D", "EN"]),
             Kind::Mux(k) => {
                 let mut v: Vec<String> = (0..1u32 << k).map(|i| format!("D{i}")).collect();
                 v.extend(bus("S", k));
@@ -75,7 +102,7 @@ impl Kind {
                 v.push("Cin".into());
                 v
             }
-            Kind::Counter(_) => s(&["CLK", "EN", "CLR"]),
+            Kind::Counter(_) => names(&["CLK", "EN", "CLR"]),
             Kind::Register(n) => {
                 let mut v = bus("D", n);
                 v.push("CLK".into());
@@ -89,27 +116,62 @@ impl Kind {
                 v.push("CLK".into());
                 v
             }
+            Kind::ShiftReg(_) => names(&["SI", "CLK"]),
+            Kind::UpDown(_) => names(&["CLK", "UP", "EN", "CLR"]),
+            Kind::Join(n) => bus("", n),
+            Kind::Split(_) | Kind::Hex(_) => names(&[""]),
+            Kind::AddBus(_) => names(&["A", "B", "Cin"]),
+            Kind::Compare(_) => names(&["A", "B"]),
+            Kind::MuxBus(_) => names(&["A", "B", "S"]),
+            Kind::RegBus(_) => names(&["D", "CLK", "EN"]),
+            Kind::CountBus(_) => names(&["D", "LOAD", "UP", "EN", "CLR", "CLK"]),
+            Kind::Sub { ins, .. } => (0..ins).map(|i| format!("E{i}")).collect(),
         }
     }
 
     /// The names of the output pins, top to bottom.
     pub fn outputs(&self) -> Vec<String> {
-        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         match *self {
-            Kind::Switch | Kind::Clock | Kind::Zero | Kind::One => s(&[""]),
-            Kind::Led | Kind::Seg7 => vec![],
-            Kind::And(_) | Kind::Or(_) | Kind::Nand(_) | Kind::Nor(_) | Kind::Xor(_) | Kind::Xnor(_) | Kind::Not | Kind::Buf => s(&[""]),
-            Kind::FfD | Kind::FfJk | Kind::FfT | Kind::FfSr | Kind::LatchD => s(&["Q", "Q'"]),
-            Kind::Mux(_) => s(&["Y"]),
+            Kind::Switch | Kind::Clock | Kind::Zero | Kind::One | Kind::Number(_) => names(&[""]),
+            Kind::Led | Kind::Seg7 | Kind::Hex(_) => vec![],
+            Kind::And(_) | Kind::Or(_) | Kind::Nand(_) | Kind::Nor(_) | Kind::Xor(_) | Kind::Xnor(_) | Kind::Not | Kind::Buf => names(&[""]),
+            Kind::FfD | Kind::FfJk | Kind::FfT | Kind::FfSr | Kind::LatchD => names(&["Q", "Q'"]),
+            Kind::Mux(_) => names(&["Y"]),
             Kind::Decoder(k) => (0..1u32 << k).map(|i| format!("Y{i}")).collect(),
             Kind::Adder(n) => {
                 let mut v = bus("S", n);
                 v.push("Cout".into());
                 v
             }
-            Kind::Counter(n) | Kind::Register(n) => bus("Q", n),
+            Kind::Counter(n) | Kind::Register(n) | Kind::ShiftReg(n) | Kind::UpDown(n) => bus("Q", n),
             Kind::Rom { data, .. } => bus("D", data),
             Kind::Ram { data, .. } => bus("DO", data),
+            Kind::Join(_) => names(&[""]),
+            Kind::Split(n) => bus("", n),
+            Kind::AddBus(_) => names(&["S", "Cout"]),
+            Kind::Compare(_) => names(&["A>B", "A=B", "A<B"]),
+            Kind::MuxBus(_) => names(&["Y"]),
+            Kind::RegBus(_) | Kind::CountBus(_) => names(&["Q"]),
+            Kind::Sub { outs, .. } => (0..outs).map(|i| format!("S{i}")).collect(),
+        }
+    }
+
+    /// How many bits an input pin takes (1, or more for a bus).
+    pub fn in_width(&self, pin: usize) -> u8 {
+        match *self {
+            Kind::Split(n) | Kind::Hex(n) | Kind::Compare(n) => n,
+            Kind::AddBus(n) | Kind::MuxBus(n) if pin < 2 => n,
+            Kind::RegBus(n) | Kind::CountBus(n) if pin == 0 => n,
+            _ => 1,
+        }
+    }
+
+    /// How many bits an output pin gives.
+    pub fn out_width(&self, pin: usize) -> u8 {
+        match *self {
+            Kind::Join(n) | Kind::Number(n) | Kind::MuxBus(n) | Kind::RegBus(n) | Kind::CountBus(n) => n,
+            Kind::AddBus(n) if pin == 0 => n,
+            _ => 1,
         }
     }
 
@@ -142,29 +204,40 @@ impl Kind {
             Kind::Register(n) => format!("Registro {n} bits"),
             Kind::Rom { addr, data } => format!("ROM {}×{data}", 1u32 << addr),
             Kind::Ram { addr, data } => format!("RAM {}×{data}", 1u32 << addr),
+            Kind::ShiftReg(n) => format!("Registro de desplazamiento {n} bits"),
+            Kind::UpDown(n) => format!("Contador arriba/abajo {n} bits"),
+            Kind::Join(n) => format!("Unir {n} bits en un bus"),
+            Kind::Split(n) => format!("Separar un bus de {n} bits"),
+            Kind::Number(n) => format!("Número de {n} bits"),
+            Kind::Hex(n) => format!("Visor de {n} bits"),
+            Kind::AddBus(n) => format!("Sumador de buses ({n} bits)"),
+            Kind::Compare(n) => format!("Comparador ({n} bits)"),
+            Kind::MuxBus(n) => format!("Multiplexor de buses ({n} bits)"),
+            Kind::RegBus(n) => format!("Registro con bus ({n} bits)"),
+            Kind::CountBus(n) => format!("Contador con carga ({n} bits)"),
+            Kind::Sub { .. } => "Bloque".into(),
         }
     }
 
     /// The short text drawn inside the box of the component.
     pub fn short(&self) -> &'static str {
         match self {
-            Kind::And(_) => "&",
-            Kind::Nand(_) => "&",
-            Kind::Or(_) => "≥1",
-            Kind::Nor(_) => "≥1",
-            Kind::Xor(_) => "=1",
-            Kind::Xnor(_) => "=1",
+            Kind::And(_) | Kind::Nand(_) => "&",
+            Kind::Or(_) | Kind::Nor(_) => "≥1",
+            Kind::Xor(_) | Kind::Xnor(_) => "=1",
             Kind::Not | Kind::Buf => "1",
             Kind::FfD => "D",
             Kind::FfJk => "JK",
             Kind::FfT => "T",
             Kind::FfSr => "SR",
             Kind::LatchD => "Latch",
-            Kind::Mux(_) => "MUX",
+            Kind::Mux(_) | Kind::MuxBus(_) => "MUX",
             Kind::Decoder(_) => "DEC",
-            Kind::Adder(_) => "Σ",
-            Kind::Counter(_) => "CTR",
-            Kind::Register(_) => "REG",
+            Kind::Adder(_) | Kind::AddBus(_) => "Σ",
+            Kind::Counter(_) | Kind::UpDown(_) | Kind::CountBus(_) => "CTR",
+            Kind::Register(_) | Kind::RegBus(_) => "REG",
+            Kind::ShiftReg(_) => "SRG",
+            Kind::Compare(_) => "COMP",
             Kind::Rom { .. } => "ROM",
             Kind::Ram { .. } => "RAM",
             _ => "",
@@ -183,6 +256,26 @@ impl Kind {
             _ => None,
         }
     }
+
+    /// Whether it remembers (so a truth table makes no sense).
+    fn remembers(&self) -> bool {
+        matches!(
+            self,
+            Kind::FfD
+                | Kind::FfJk
+                | Kind::FfT
+                | Kind::FfSr
+                | Kind::LatchD
+                | Kind::Counter(_)
+                | Kind::Register(_)
+                | Kind::Ram { .. }
+                | Kind::Clock
+                | Kind::ShiftReg(_)
+                | Kind::UpDown(_)
+                | Kind::RegBus(_)
+                | Kind::CountBus(_)
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -198,9 +291,25 @@ pub struct Comp {
     /// A clock: how many steps each half of its period lasts.
     #[serde(default)]
     pub period: u32,
-    /// A memory: its words (a RAM starts from them).
+    /// A memory: its words (a RAM starts from them). A number: its value, in the first.
     #[serde(default)]
     pub mem: Vec<u32>,
+    /// A block: the circuit inside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<Box<Circuit>>,
+}
+
+impl Comp {
+    /// The names of its pins: those of its kind, or for a block those of the circuit inside.
+    pub fn pin_names(&self) -> (Vec<String>, Vec<String>) {
+        match &self.sub {
+            Some(inner) if matches!(self.kind, Kind::Sub { .. }) => {
+                let (ins, outs) = inner.ports();
+                (ins.into_iter().map(|p| p.0).collect(), outs.into_iter().map(|p| p.0).collect())
+            }
+            _ => (self.kind.inputs(), self.kind.outputs()),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,18 +328,53 @@ pub struct Circuit {
     pub next_id: u32,
 }
 
+/// A circuit kept to be used as a part of others.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Block {
+    pub name: String,
+    pub circuit: Circuit,
+}
+
+/// The inputs or the outputs of a circuit: the name of each and which part it is.
+pub type Ports = Vec<(String, usize)>;
+
 impl Circuit {
     pub fn add(&mut self, kind: Kind, pos: [f32; 2], label: &str) -> u32 {
         self.next_id = self.next_id.max(self.comps.iter().map(|c| c.id).max().unwrap_or(0)) + 1;
-        let mem = kind.memory().map(|(a, _)| vec![0; 1 << a]).unwrap_or_default();
-        self.comps.push(Comp { id: self.next_id, kind, pos, label: label.into(), on: false, period: 1, mem });
+        let mem = match kind {
+            Kind::Number(_) => vec![0],
+            _ => kind.memory().map(|(a, _)| vec![0; 1 << a]).unwrap_or_default(),
+        };
+        self.comps.push(Comp { id: self.next_id, kind, pos, label: label.into(), on: false, period: 1, mem, sub: None });
         self.next_id
+    }
+    /// Adds a block: a part that holds a copy of `block`'s circuit.
+    pub fn add_block(&mut self, block: &Block, pos: [f32; 2]) -> u32 {
+        let (ins, outs) = block.circuit.ports();
+        let id = self.add(Kind::Sub { ins: ins.len() as u8, outs: outs.len() as u8 }, pos, &block.name);
+        if let Some(c) = self.comp_mut(id) {
+            c.sub = Some(Box::new(block.circuit.clone()));
+        }
+        id
     }
     pub fn comp(&self, id: u32) -> Option<&Comp> {
         self.comps.iter().find(|c| c.id == id)
     }
     pub fn comp_mut(&mut self, id: u32) -> Option<&mut Comp> {
         self.comps.iter_mut().find(|c| c.id == id)
+    }
+    /// The circuit's inputs (its switches) and outputs (its LEDs), by name.
+    pub fn ports(&self) -> (Ports, Ports) {
+        let name = |x: &Comp, prefix: &str| if x.label.is_empty() { format!("{prefix}{}", x.id) } else { x.label.clone() };
+        let mut ins: Ports = self.comps.iter().enumerate().filter(|(_, x)| x.kind == Kind::Switch).map(|(i, x)| (name(x, "S"), i)).collect();
+        let mut outs: Ports = self.comps.iter().enumerate().filter(|(_, x)| x.kind == Kind::Led).map(|(i, x)| (name(x, "L"), i)).collect();
+        ins.sort();
+        outs.sort();
+        (ins, outs)
+    }
+    /// The widths of an output and of the input it would go to: they must be the same to wire them.
+    pub fn widths(&self, from: (u32, u8), to: (u32, u8)) -> Option<(u8, u8)> {
+        Some((self.comp(from.0)?.kind.out_width(from.1 as usize), self.comp(to.0)?.kind.in_width(to.1 as usize)))
     }
     /// Wires an output to an input; an input keeps only its newest wire.
     pub fn connect(&mut self, from: (u32, u8), to: (u32, u8)) {
@@ -256,14 +400,15 @@ impl Circuit {
         for old in &clip.comps {
             // Names of switches and LEDs are how the truth table tells them apart: a copy gets its own.
             let taken = self.comps.iter().any(|c| c.label == old.label);
-            let label = if taken && !old.label.is_empty() {
+            let own_name = matches!(old.kind, Kind::Switch | Kind::Led | Kind::Clock);
+            let label = if taken && own_name && !old.label.is_empty() {
                 (2..).map(|k| format!("{}{k}", old.label)).find(|l| !self.comps.iter().any(|c| c.label == *l)).unwrap_or_default()
             } else {
                 old.label.clone()
             };
             let id = self.add(old.kind, [old.pos[0] + offset[0], old.pos[1] + offset[1]], &label);
             if let Some(c) = self.comp_mut(id) {
-                (c.on, c.period, c.mem) = (old.on, old.period, old.mem.clone());
+                (c.on, c.period, c.mem, c.sub) = (old.on, old.period, old.mem.clone(), old.sub.clone());
             }
             map.push((old.id, id));
         }
@@ -285,6 +430,11 @@ impl Circuit {
             from && to
         });
     }
+
+    /// Whether anything in it (or in its blocks) remembers.
+    pub fn sequential(&self) -> bool {
+        self.comps.iter().any(|x| x.kind.remembers() || x.sub.as_ref().is_some_and(|s| s.sequential()))
+    }
 }
 
 /// One recorded signal of the timing diagram.
@@ -292,7 +442,9 @@ impl Circuit {
 pub struct Trace {
     pub name: String,
     pub comp: usize,
-    pub samples: Vec<bool>,
+    /// How many bits it has: 1 draws a level, more draws the number.
+    pub bits: u8,
+    pub samples: Vec<u64>,
 }
 
 const TRACE_CAP: usize = 2000;
@@ -300,29 +452,51 @@ const TRACE_CAP: usize = 2000;
 /// A clocked part taking its new value: (part, value, a RAM word to write as (address, data)).
 type Update = (usize, u64, Option<(usize, u32)>);
 
+/// A block running inside a simulation: its circuit, its own state and where its ports are.
+#[derive(Clone, Debug)]
+struct Inner {
+    circuit: Circuit,
+    sim: Box<Sim>,
+    ins: Vec<usize>,
+    outs: Vec<usize>,
+}
+
 /// The state of a running circuit. Made for one circuit; make a new one when its parts or wires
 /// change (switches may be flipped freely while it runs).
 #[derive(Clone, Debug)]
 pub struct Sim {
     out_off: Vec<usize>,
-    vals: Vec<bool>,
+    vals: Vec<u64>,
     /// For each component, for each input: the index in `vals` it reads, if wired.
     src: Vec<Vec<Option<usize>>>,
     state: Vec<u64>,
     ram: Vec<Vec<u32>>,
     prev_clk: Vec<bool>,
+    inner: Vec<Option<Inner>>,
     pub time: u64,
     pub traces: Vec<Trace>,
     /// The circuit did not settle (a loop of gates that keeps changing).
     pub unstable: bool,
 }
 
-fn word(bits: &[bool]) -> u64 {
-    bits.iter().fold(0, |acc, &b| acc << 1 | b as u64)
+fn word(bits: &[u64]) -> u64 {
+    bits.iter().fold(0, |acc, &b| acc << 1 | (b & 1))
+}
+
+fn mask(n: u8) -> u64 {
+    if n >= 64 { u64::MAX } else { (1u64 << n) - 1 }
+}
+
+fn bits_of(v: u64, n: u8) -> Vec<u64> {
+    (0..n).rev().map(|b| v >> b & 1).collect()
 }
 
 impl Sim {
     pub fn new(c: &Circuit) -> Sim {
+        Sim::nested(c, 0)
+    }
+
+    fn nested(c: &Circuit, depth: u32) -> Sim {
         let mut out_off = Vec::with_capacity(c.comps.len());
         let mut total = 0;
         for comp in &c.comps {
@@ -347,16 +521,40 @@ impl Sim {
             .comps
             .iter()
             .enumerate()
-            .filter(|(_, x)| matches!(x.kind, Kind::Clock | Kind::Switch | Kind::Led))
-            .map(|(i, x)| Trace { name: if x.label.is_empty() { x.kind.title() } else { x.label.clone() }, comp: i, samples: Vec::new() })
+            .filter(|(_, x)| matches!(x.kind, Kind::Clock | Kind::Switch | Kind::Led | Kind::Number(_) | Kind::Hex(_)))
+            .map(|(i, x)| Trace {
+                name: if x.label.is_empty() { x.kind.title() } else { x.label.clone() },
+                comp: i,
+                bits: match x.kind {
+                    Kind::Number(n) | Kind::Hex(n) => n,
+                    _ => 1,
+                },
+                samples: Vec::new(),
+            })
+            .collect();
+        // Blocks get a simulation of their own (a block inside itself would never end: 6 deep at most).
+        let inner = c
+            .comps
+            .iter()
+            .map(|x| {
+                let sub = x.sub.as_ref().filter(|_| matches!(x.kind, Kind::Sub { .. }) && depth < 6)?;
+                let (ins, outs) = sub.ports();
+                Some(Inner {
+                    circuit: (**sub).clone(),
+                    sim: Box::new(Sim::nested(sub, depth + 1)),
+                    ins: ins.into_iter().map(|p| p.1).collect(),
+                    outs: outs.into_iter().map(|p| p.1).collect(),
+                })
+            })
             .collect();
         let mut sim = Sim {
             out_off,
-            vals: vec![false; total],
+            vals: vec![0; total],
             src,
             state: vec![0; c.comps.len()],
             ram: c.comps.iter().map(|x| if matches!(x.kind, Kind::Ram { .. }) { x.mem.clone() } else { Vec::new() }).collect(),
             prev_clk: vec![false; c.comps.len()],
+            inner,
             time: 0,
             traces,
             unstable: false,
@@ -366,7 +564,7 @@ impl Sim {
         sim
     }
 
-    fn pin(&self, comp: usize, pin: usize, default: bool) -> bool {
+    fn pin(&self, comp: usize, pin: usize, default: u64) -> u64 {
         match self.src.get(comp).and_then(|s| s.get(pin)).copied().flatten() {
             Some(i) => self.vals[i],
             None => default,
@@ -374,10 +572,17 @@ impl Sim {
     }
     /// The value at an input pin (an input left unwired reads 0).
     pub fn input(&self, comp: usize, pin: usize) -> bool {
-        self.pin(comp, pin, false)
+        self.pin(comp, pin, 0) & 1 == 1
+    }
+    /// The number at an input pin (a bus).
+    pub fn input_word(&self, comp: usize, pin: usize) -> u64 {
+        self.pin(comp, pin, 0)
     }
     pub fn output(&self, comp: usize, pin: usize) -> bool {
-        self.out_off.get(comp).and_then(|o| self.vals.get(o + pin)).copied().unwrap_or(false)
+        self.output_word(comp, pin) & 1 == 1
+    }
+    pub fn output_word(&self, comp: usize, pin: usize) -> u64 {
+        self.out_off.get(comp).and_then(|o| self.vals.get(o + pin)).copied().unwrap_or(0)
     }
     /// What a flip-flop, counter or register holds.
     pub fn state(&self, comp: usize) -> u64 {
@@ -392,51 +597,75 @@ impl Sim {
     fn pass(&mut self, c: &Circuit) -> bool {
         let mut changed = false;
         for (i, comp) in c.comps.iter().enumerate() {
-            let ins: Vec<bool> = (0..self.src[i].len()).map(|p| self.input(i, p)).collect();
+            let ins: Vec<u64> = (0..self.src[i].len()).map(|p| self.pin(i, p, 0)).collect();
+            let bit = |p: usize| ins.get(p).copied().unwrap_or(0) & 1 == 1;
             // Gates work with the inputs that are wired.
-            let wired: Vec<bool> = (0..ins.len()).filter(|&p| self.src[i][p].is_some()).map(|p| ins[p]).collect();
+            let wired: Vec<bool> = (0..ins.len()).filter(|&p| self.src[i][p].is_some()).map(bit).collect();
             let q = self.state[i];
-            let bits = |v: u64, n: u8| (0..n).rev().map(|b| v >> b & 1 == 1).collect::<Vec<bool>>();
-            let outs: Vec<bool> = match comp.kind {
-                Kind::Switch => vec![comp.on],
-                Kind::Clock => vec![(self.time / comp.period.max(1) as u64) % 2 == 1],
-                Kind::Zero => vec![false],
-                Kind::One => vec![true],
-                Kind::Led | Kind::Seg7 => vec![],
-                Kind::And(_) => vec![!wired.is_empty() && wired.iter().all(|&b| b)],
-                Kind::Nand(_) => vec![!(!wired.is_empty() && wired.iter().all(|&b| b))],
-                Kind::Or(_) => vec![wired.iter().any(|&b| b)],
-                Kind::Nor(_) => vec![!wired.iter().any(|&b| b)],
-                Kind::Xor(_) => vec![wired.iter().filter(|&&b| b).count() % 2 == 1],
-                Kind::Xnor(_) => vec![wired.iter().filter(|&&b| b).count() % 2 == 0],
-                Kind::Not => vec![!ins[0]],
-                Kind::Buf => vec![ins[0]],
-                Kind::FfD | Kind::FfJk | Kind::FfT | Kind::FfSr => vec![q & 1 == 1, q & 1 == 0],
+            let b = |v: bool| v as u64;
+            let outs: Vec<u64> = match comp.kind {
+                Kind::Switch => vec![b(comp.on)],
+                Kind::Clock => vec![(self.time / comp.period.max(1) as u64) % 2],
+                Kind::Zero => vec![0],
+                Kind::One => vec![1],
+                Kind::Led | Kind::Seg7 | Kind::Hex(_) => vec![],
+                Kind::And(_) => vec![b(!wired.is_empty() && wired.iter().all(|&x| x))],
+                Kind::Nand(_) => vec![b(!(!wired.is_empty() && wired.iter().all(|&x| x)))],
+                Kind::Or(_) => vec![b(wired.iter().any(|&x| x))],
+                Kind::Nor(_) => vec![b(!wired.iter().any(|&x| x))],
+                Kind::Xor(_) => vec![b(wired.iter().filter(|&&x| x).count() % 2 == 1)],
+                Kind::Xnor(_) => vec![b(wired.iter().filter(|&&x| x).count() % 2 == 0)],
+                Kind::Not => vec![b(!bit(0))],
+                Kind::Buf => vec![b(bit(0))],
+                Kind::FfD | Kind::FfJk | Kind::FfT | Kind::FfSr => vec![q & 1, (q & 1) ^ 1],
                 Kind::LatchD => {
-                    if ins[1] {
-                        self.state[i] = ins[0] as u64;
+                    if bit(1) {
+                        self.state[i] = ins[0] & 1;
                     }
                     let q = self.state[i];
-                    vec![q & 1 == 1, q & 1 == 0]
+                    vec![q & 1, (q & 1) ^ 1]
                 }
                 Kind::Mux(k) => {
                     let data = 1usize << k;
-                    vec![ins[word(&ins[data..]) as usize]]
+                    vec![ins[word(&ins[data..]) as usize] & 1]
                 }
                 Kind::Decoder(k) => {
                     let a = word(&ins);
-                    (0..1u64 << k).map(|y| y == a).collect()
+                    (0..1u64 << k).map(|y| b(y == a)).collect()
                 }
                 Kind::Adder(n) => {
                     let n = n as usize;
-                    let sum = word(&ins[..n]) + word(&ins[n..2 * n]) + ins[2 * n] as u64;
-                    let mut v = bits(sum, n as u8);
-                    v.push(sum >> n & 1 == 1);
+                    let sum = word(&ins[..n]) + word(&ins[n..2 * n]) + (ins[2 * n] & 1);
+                    let mut v = bits_of(sum, n as u8);
+                    v.push(sum >> n & 1);
                     v
                 }
-                Kind::Counter(n) | Kind::Register(n) => bits(q, n),
-                Kind::Rom { data, .. } => bits(comp.mem.get(word(&ins) as usize).copied().unwrap_or(0) as u64, data),
-                Kind::Ram { addr, data } => bits(self.ram[i].get(word(&ins[..addr as usize]) as usize).copied().unwrap_or(0) as u64, data),
+                Kind::Counter(n) | Kind::Register(n) | Kind::ShiftReg(n) | Kind::UpDown(n) => bits_of(q, n),
+                Kind::Rom { data, .. } => bits_of(comp.mem.get(word(&ins) as usize).copied().unwrap_or(0) as u64, data),
+                Kind::Ram { addr, data } => bits_of(self.ram[i].get(word(&ins[..addr as usize]) as usize).copied().unwrap_or(0) as u64, data),
+                Kind::Join(_) => vec![word(&ins)],
+                Kind::Split(n) => bits_of(ins[0], n),
+                Kind::Number(n) => vec![comp.mem.first().copied().unwrap_or(0) as u64 & mask(n)],
+                Kind::AddBus(n) => {
+                    let sum = (ins[0] & mask(n)) as u128 + (ins[1] & mask(n)) as u128 + (ins[2] & 1) as u128;
+                    vec![sum as u64 & mask(n), (sum >> n) as u64 & 1]
+                }
+                Kind::Compare(n) => {
+                    let (x, y) = (ins[0] & mask(n), ins[1] & mask(n));
+                    vec![b(x > y), b(x == y), b(x < y)]
+                }
+                Kind::MuxBus(n) => vec![(if bit(2) { ins[1] } else { ins[0] }) & mask(n)],
+                Kind::RegBus(_) | Kind::CountBus(_) => vec![q],
+                Kind::Sub { outs, .. } => match &mut self.inner[i] {
+                    Some(inner) => {
+                        for (k, at) in inner.ins.iter().enumerate() {
+                            inner.circuit.comps[*at].on = ins.get(k).copied().unwrap_or(0) & 1 == 1;
+                        }
+                        inner.sim.propagate(&inner.circuit);
+                        (0..outs as usize).map(|k| inner.outs.get(k).map_or(0, |led| b(inner.sim.input(*led, 0)))).collect()
+                    }
+                    None => vec![0; outs as usize],
+                },
             };
             for (p, v) in outs.into_iter().enumerate() {
                 let slot = &mut self.vals[self.out_off[i] + p];
@@ -467,10 +696,11 @@ impl Sim {
             let mut updates: Vec<Update> = Vec::new();
             for (i, comp) in c.comps.iter().enumerate() {
                 let clk_pin = match comp.kind {
-                    Kind::FfD | Kind::FfJk | Kind::FfT | Kind::FfSr => 1,
-                    Kind::Counter(_) => 0,
+                    Kind::FfD | Kind::FfJk | Kind::FfT | Kind::FfSr | Kind::ShiftReg(_) | Kind::RegBus(_) => 1,
+                    Kind::Counter(_) | Kind::UpDown(_) => 0,
                     Kind::Register(n) => n as usize,
                     Kind::Ram { addr, data } => (addr + data) as usize + 1,
+                    Kind::CountBus(_) => 5,
                     _ => continue,
                 };
                 let clk = self.input(i, clk_pin);
@@ -480,30 +710,65 @@ impl Sim {
                     continue;
                 }
                 let q = self.state[i];
-                let ins: Vec<bool> = (0..self.src[i].len()).map(|p| self.input(i, p)).collect();
+                let ins: Vec<u64> = (0..self.src[i].len()).map(|p| self.pin(i, p, 0)).collect();
+                let bit = |p: usize| ins[p] & 1 == 1;
+                // An enable (or the «up» of a counter) left unwired counts as 1.
+                let on = |p: usize| self.pin(i, p, 1) & 1 == 1;
                 let mut write = None;
                 let next = match comp.kind {
-                    Kind::FfD => ins[0] as u64,
-                    Kind::FfT => q ^ ins[0] as u64,
-                    Kind::FfJk | Kind::FfSr => match (ins[0], ins[2]) {
+                    Kind::FfD => ins[0] & 1,
+                    Kind::FfT => q ^ (ins[0] & 1),
+                    Kind::FfJk | Kind::FfSr => match (bit(0), bit(2)) {
                         (true, false) => 1,
                         (false, true) => 0,
                         (true, true) if comp.kind == Kind::FfJk => q ^ 1,
                         _ => q,
                     },
                     Kind::Counter(n) => {
-                        if ins[2] {
+                        if bit(2) {
                             0
-                        } else if self.pin(i, 1, true) {
-                            (q + 1) & ((1u64 << n) - 1)
+                        } else if on(1) {
+                            (q + 1) & mask(n)
                         } else {
                             q
                         }
                     }
+                    Kind::UpDown(n) => {
+                        if bit(3) {
+                            0
+                        } else if !on(2) {
+                            q
+                        } else if on(1) {
+                            q.wrapping_add(1) & mask(n)
+                        } else {
+                            q.wrapping_sub(1) & mask(n)
+                        }
+                    }
+                    Kind::ShiftReg(n) => (q << 1 | (ins[0] & 1)) & mask(n),
                     Kind::Register(n) => word(&ins[..n as usize]),
+                    Kind::RegBus(n) => {
+                        if on(2) {
+                            ins[0] & mask(n)
+                        } else {
+                            q
+                        }
+                    }
+                    Kind::CountBus(n) => {
+                        if bit(4) {
+                            0
+                        } else if bit(1) {
+                            ins[0] & mask(n)
+                        } else if !on(3) {
+                            q
+                        } else if on(2) {
+                            q.wrapping_add(1) & mask(n)
+                        } else {
+                            q.wrapping_sub(1) & mask(n)
+                        }
+                    }
                     Kind::Ram { addr, data } => {
                         let (a, d) = (addr as usize, data as usize);
-                        if ins[a + d] {
+                        if bit(a + d) {
                             write = Some((word(&ins[..a]) as usize, word(&ins[a..a + d]) as u32));
                         }
                         q
@@ -530,7 +795,7 @@ impl Sim {
     fn record(&mut self, c: &Circuit) {
         for t in 0..self.traces.len() {
             let comp = self.traces[t].comp;
-            let v = if c.comps[comp].kind == Kind::Led { self.input(comp, 0) } else { self.output(comp, 0) };
+            let v = if matches!(c.comps[comp].kind, Kind::Led | Kind::Hex(_)) { self.pin(comp, 0, 0) } else { self.output_word(comp, 0) };
             let tr = &mut self.traces[t];
             if tr.samples.len() >= TRACE_CAP {
                 tr.samples.remove(0);
@@ -557,19 +822,10 @@ pub struct Table {
 }
 
 pub fn truth_table(c: &Circuit) -> Result<Table, String> {
-    if c.comps.iter().any(|x| {
-        matches!(
-            x.kind,
-            Kind::FfD | Kind::FfJk | Kind::FfT | Kind::FfSr | Kind::LatchD | Kind::Counter(_) | Kind::Register(_) | Kind::Ram { .. } | Kind::Clock
-        )
-    }) {
+    if c.sequential() {
         return Err("la tabla de verdad es para circuitos combinacionales (sin biestables ni reloj)".into());
     }
-    let name = |x: &Comp, prefix: &str| if x.label.is_empty() { format!("{prefix}{}", x.id) } else { x.label.clone() };
-    let mut ins: Vec<(String, usize)> = c.comps.iter().enumerate().filter(|(_, x)| x.kind == Kind::Switch).map(|(i, x)| (name(x, "S"), i)).collect();
-    let mut outs: Vec<(String, usize)> = c.comps.iter().enumerate().filter(|(_, x)| x.kind == Kind::Led).map(|(i, x)| (name(x, "L"), i)).collect();
-    ins.sort();
-    outs.sort();
+    let (ins, outs) = c.ports();
     if ins.is_empty() || outs.is_empty() {
         return Err("hacen falta al menos un interruptor y un LED".into());
     }

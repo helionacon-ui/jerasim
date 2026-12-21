@@ -65,6 +65,9 @@ pub struct Project {
     pub fsm: fsm::Fsm,
     #[serde(default)]
     pub kmap: KmapDoc,
+    /// Circuits kept to be used as parts of others.
+    #[serde(default)]
+    pub blocks: Vec<circuit::Block>,
     #[serde(default)]
     pub analog: schematic::Schematic,
     /// The circuit written as a list of connections, for those who prefer it to the drawing.
@@ -269,6 +272,74 @@ pub fn examples() -> Vec<(&'static str, Project)> {
     }
     out.push(("Memorias", Project { name: "RAM: escribir y leer".into(), tool: Tool::Circuit, circuit: c, ..Default::default() }));
 
+    // Buses: an accumulator (register + adder), with the number to add set by hand.
+    let mut c = Circuit::default();
+    let n = c.add(P::Number(4), [40.0, 60.0], "N");
+    let clk = c.add(P::Clock, [40.0, 240.0], "CLK");
+    let add = c.add(P::AddBus(4), [200.0, 50.0], "");
+    let reg = c.add(P::RegBus(4), [380.0, 50.0], "");
+    let hex = c.add(P::Hex(4), [560.0, 60.0], "ACC");
+    let carry = c.add(P::Led, [380.0, 200.0], "Cout");
+    if let Some(x) = c.comp_mut(n) {
+        x.mem = vec![3];
+    }
+    for (from, to) in
+        [((n, 0), (add, 0)), ((reg, 0), (add, 1)), ((add, 0), (reg, 0)), ((clk, 0), (reg, 1)), ((reg, 0), (hex, 0)), ((add, 1), (carry, 0))]
+    {
+        c.connect(from, to);
+    }
+    out.push((
+        "Circuitos secuenciales",
+        Project { name: "Acumulador de 4 bits (con buses)".into(), tool: Tool::Circuit, circuit: c, ..Default::default() },
+    ));
+
+    // A counter that loads, with a comparator that says when it reaches a number.
+    let mut c = Circuit::default();
+    let lim = c.add(P::Number(4), [40.0, 40.0], "LIM");
+    let clk = c.add(P::Clock, [40.0, 280.0], "CLK");
+    let ctr = c.add(P::CountBus(4), [220.0, 120.0], "");
+    let cmp = c.add(P::Compare(4), [420.0, 40.0], "");
+    let hex = c.add(P::Hex(4), [420.0, 200.0], "Q");
+    let led = c.add(P::Led, [600.0, 50.0], "FIN");
+    if let Some(x) = c.comp_mut(lim) {
+        x.mem = vec![9];
+    }
+    // When the count equals the limit, the next clock clears it: a counter modulo LIM + 1.
+    for (from, to) in
+        [((clk, 0), (ctr, 5)), ((ctr, 0), (cmp, 0)), ((lim, 0), (cmp, 1)), ((ctr, 0), (hex, 0)), ((cmp, 1), (led, 0)), ((cmp, 1), (ctr, 4))]
+    {
+        c.connect(from, to);
+    }
+    out.push((
+        "Circuitos secuenciales",
+        Project { name: "Contador de módulo ajustable (comparador)".into(), tool: Tool::Circuit, circuit: c, ..Default::default() },
+    ));
+
+    // A circuit as a part: two full adders make a 2-bit adder.
+    let full = out.iter().find(|e| e.1.name == "Sumador completo").map(|e| e.1.circuit.clone()).unwrap_or_default();
+    let block = circuit::Block { name: "Sumador completo".into(), circuit: full };
+    let mut c = Circuit::default();
+    let sw: Vec<u32> = ["A1", "A0", "B1", "B0"].iter().enumerate().map(|(k, name)| c.add(P::Switch, [40.0, 30.0 + 80.0 * k as f32], name)).collect();
+    let (low, high) = (c.add_block(&block, [260.0, 200.0]), c.add_block(&block, [460.0, 60.0]));
+    let leds: Vec<u32> = ["S2", "S1", "S0"].iter().enumerate().map(|(k, name)| c.add(P::Led, [660.0, 50.0 + 90.0 * k as f32], name)).collect();
+    // Block pins go by name: inputs A, B, Cin; outputs Cout, S.
+    for (from, to) in [
+        ((sw[1], 0), (low, 0)),
+        ((sw[3], 0), (low, 1)),
+        ((sw[0], 0), (high, 0)),
+        ((sw[2], 0), (high, 1)),
+        ((low, 0), (high, 2)),
+        ((high, 0), (leds[0], 0)),
+        ((high, 1), (leds[1], 0)),
+        ((low, 1), (leds[2], 0)),
+    ] {
+        c.connect(from, to);
+    }
+    out.push((
+        "Circuitos combinacionales",
+        Project { name: "Sumador de 2 bits hecho con bloques".into(), tool: Tool::Circuit, circuit: c, blocks: vec![block], ..Default::default() },
+    ));
+
     let mut k = KmapDoc::new(3);
     for m in [3, 5, 6, 7] {
         k.cells[m] = logic::Val::One;
@@ -381,10 +452,13 @@ const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
     ("Semisumador", "Electrónica digital", "Electr-nica-digital", "tema-4-5.html", "T5 Funciones de la lógica combinacional"),
     ("Sumador completo", "Electrónica digital", "Electr-nica-digital", "tema-4-5.html", "T5 Funciones de la lógica combinacional"),
     ("Multiplexor de 4 a 1", "Electrónica digital", "Electr-nica-digital", "tema-4-5.html", "T5 Funciones de la lógica combinacional"),
+    ("Sumador de 2 bits hecho con bloques", "Electrónica digital", "Electr-nica-digital", "tema-4-5.html", "T5 Funciones de la lógica combinacional"),
     ("ROM con la tabla", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T7 Memorias"),
     ("RAM: escribir y leer", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T7 Memorias"),
     ("Contador síncrono", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T8 Contadores"),
     ("Registro de desplazamiento", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T9 Registros de desplazamiento"),
+    ("Acumulador de 4 bits", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T9 Registros de desplazamiento"),
+    ("Contador de módulo ajustable", "Electrónica digital", "Electr-nica-digital", "tema-6-9.html", "T8 Contadores"),
     ("Detector de 101 (Mealy)", "Electrónica digital", "Electr-nica-digital", "tema-10-11.html", "T10 Circuitos secuenciales síncronos"),
     ("Detector de 101 (Moore)", "Electrónica digital", "Electr-nica-digital", "tema-10-11.html", "T10 Circuitos secuenciales síncronos"),
     ("Contador módulo 4", "Electrónica digital", "Electr-nica-digital", "tema-10-11.html", "T10 Circuitos secuenciales síncronos"),

@@ -841,3 +841,140 @@ fn copies_keep_their_wires_and_labels_join_nodes() {
     assert_eq!((t.inputs.len(), t.outputs.len()), (4, 4));
     assert!(t.inputs.contains(&"A2".to_string()) && t.outputs.contains(&"S2".to_string()));
 }
+
+// ---------------------------------------------------------------- buses and blocks
+
+#[test]
+fn buses_carry_numbers() {
+    // Accumulator: adds 3 on every clock, 4 bits: 3, 6, 9, 12, 15, 2 (with carry on the way to 2).
+    let c = example("Acumulador").circuit;
+    let reg = c.comps.iter().position(|x| x.kind == P::RegBus(4)).unwrap();
+    let carry = c.comps.iter().position(|x| x.label == "Cout").unwrap();
+    let mut sim = Sim::new(&c);
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        let before = sim.input(carry, 0);
+        sim.step(&c);
+        sim.step(&c);
+        seen.push((sim.state(reg), before));
+    }
+    assert_eq!(seen.iter().map(|s| s.0).collect::<Vec<_>>(), vec![3, 6, 9, 12, 15, 2]);
+    assert!(seen[5].1 && !seen[0].1, "carry when 15 + 3 overflows");
+    // The viewer's signal is recorded as a number.
+    let t = sim.traces.iter().find(|t| t.name == "ACC").unwrap();
+    assert_eq!((t.bits, *t.samples.last().unwrap()), (4, 2));
+    // Counter with a comparator: counts 0…9 and starts again.
+    let c = example("módulo ajustable").circuit;
+    let ctr = c.comps.iter().position(|x| x.kind == P::CountBus(4)).unwrap();
+    let mut sim = Sim::new(&c);
+    let mut seen = Vec::new();
+    for _ in 0..12 {
+        sim.step(&c);
+        sim.step(&c);
+        seen.push(sim.state(ctr));
+    }
+    assert_eq!(seen, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2]);
+    // Widths: a bus cannot go into a one-bit pin.
+    let (num, led) = (c.comps.iter().find(|x| x.label == "LIM").unwrap().id, c.comps.iter().find(|x| x.label == "FIN").unwrap().id);
+    assert_eq!(c.widths((num, 0), (led, 0)), Some((4, 1)));
+    // Join and split, the load of the counter, counting down, the shift register and the up/down counter.
+    let mut c = Circuit::default();
+    let bits: Vec<u32> = (0..4).map(|k| c.add(P::Switch, [0.0, 0.0], &format!("b{k}"))).collect();
+    let join = c.add(P::Join(4), [0.0, 0.0], "");
+    let split = c.add(P::Split(4), [0.0, 0.0], "");
+    let (load, up, clk) = (c.add(P::Switch, [0.0, 0.0], "load"), c.add(P::Switch, [0.0, 0.0], "up"), c.add(P::Switch, [0.0, 0.0], "clk"));
+    let ctr = c.add(P::CountBus(4), [0.0, 0.0], "");
+    let (srg, ud) = (c.add(P::ShiftReg(4), [0.0, 0.0], ""), c.add(P::UpDown(4), [0.0, 0.0], ""));
+    for (k, b) in bits.iter().enumerate() {
+        c.connect((*b, 0), (join, k as u8));
+    }
+    for (from, to) in [
+        ((join, 0), (split, 0)),
+        ((join, 0), (ctr, 0)),
+        ((load, 0), (ctr, 1)),
+        ((up, 0), (ctr, 2)),
+        ((clk, 0), (ctr, 5)),
+        ((bits[3], 0), (srg, 0)),
+        ((clk, 0), (srg, 1)),
+        ((clk, 0), (ud, 0)),
+        ((up, 0), (ud, 1)),
+    ] {
+        c.connect(from, to);
+    }
+    let at = |c: &Circuit, id: u32| c.comps.iter().position(|x| x.id == id).unwrap();
+    let set = |c: &mut Circuit, id: u32, v: bool| {
+        let i = c.comps.iter().position(|x| x.id == id).unwrap();
+        c.comps[i].on = v;
+    };
+    // b0 is the first (most significant) pin: 1011 = 11.
+    for (k, v) in [true, false, true, true].iter().enumerate() {
+        set(&mut c, bits[k], *v);
+    }
+    let mut sim = Sim::new(&c);
+    assert_eq!(sim.output_word(at(&c, join), 0), 11);
+    assert_eq!((0..4).map(|p| sim.output(at(&c, split), p) as u8).collect::<Vec<_>>(), vec![1, 0, 1, 1]);
+    let tick = |c: &mut Circuit, sim: &mut Sim| {
+        set(c, clk, true);
+        sim.propagate(c);
+        set(c, clk, false);
+        sim.propagate(c);
+    };
+    set(&mut c, load, true);
+    tick(&mut c, &mut sim);
+    assert_eq!(sim.state(at(&c, ctr)), 11);
+    set(&mut c, load, false);
+    tick(&mut c, &mut sim);
+    tick(&mut c, &mut sim);
+    // «up» is 0: both counters go down; the shift register has taken three 1s.
+    assert_eq!((sim.state(at(&c, ctr)), sim.state(at(&c, ud)), sim.state(at(&c, srg))), (9, 13, 0b111));
+    set(&mut c, up, true);
+    tick(&mut c, &mut sim);
+    assert_eq!((sim.state(at(&c, ctr)), sim.state(at(&c, ud))), (10, 14));
+}
+
+#[test]
+fn a_circuit_works_as_a_part_of_another() {
+    // Two full adders as blocks: the three LEDs read A + B for every pair of 2-bit numbers.
+    let p = example("Sumador de 2 bits");
+    let t = truth_table(&p.circuit).unwrap();
+    assert_eq!(t.inputs, vec!["A0", "A1", "B0", "B1"]);
+    for (m, row) in t.rows.iter().enumerate() {
+        let (a0, a1, b0, b1) = (m >> 3 & 1, m >> 2 & 1, m >> 1 & 1, m & 1);
+        // The LEDs come in the order of their names: S0, S1, S2.
+        let sum = row.iter().rev().fold(0, |acc, b| acc << 1 | *b as usize);
+        assert_eq!(sum, (a1 * 2 + a0) + (b1 * 2 + b0), "{m}");
+    }
+    // The block shows the names of its circuit's ports, and survives saving.
+    let block = p.circuit.comps.iter().find(|x| matches!(x.kind, P::Sub { .. })).unwrap();
+    assert_eq!(block.pin_names(), (vec!["A".to_string(), "B".into(), "Cin".into()], vec!["Cout".to_string(), "S".into()]));
+    assert_eq!(Project::from_json(&p.to_json().unwrap()).unwrap(), p);
+    // A block that remembers: a T flip-flop inside divides the clock by two outside.
+    let mut inner = Circuit::default();
+    let (one, clk, ff, q) = (
+        inner.add(P::One, [0.0, 0.0], ""),
+        inner.add(P::Switch, [0.0, 0.0], "CLK"),
+        inner.add(P::FfT, [0.0, 0.0], ""),
+        inner.add(P::Led, [0.0, 0.0], "Q"),
+    );
+    for (from, to) in [((one, 0), (ff, 0)), ((clk, 0), (ff, 1)), ((ff, 0), (q, 0))] {
+        inner.connect(from, to);
+    }
+    let block = jerasim_engine::circuit::Block { name: "divisor".into(), circuit: inner };
+    let mut c = Circuit::default();
+    let clock = c.add(P::Clock, [0.0, 0.0], "CLK");
+    let (d1, d2) = (c.add_block(&block, [0.0, 0.0]), c.add_block(&block, [0.0, 0.0]));
+    let led = c.add(P::Led, [0.0, 0.0], "f/4");
+    for (from, to) in [((clock, 0), (d1, 0)), ((d1, 0), (d2, 0)), ((d2, 0), (led, 0))] {
+        c.connect(from, to);
+    }
+    assert!(truth_table(&c).is_err());
+    let mut sim = Sim::new(&c);
+    let mut seen = Vec::new();
+    for _ in 0..16 {
+        sim.step(&c);
+        seen.push(sim.input(3, 0) as u8);
+    }
+    // The output changes every four steps: a period of eight, four times the clock's two.
+    let changes: Vec<usize> = (1..seen.len()).filter(|k| seen[*k] != seen[k - 1]).collect();
+    assert_eq!(changes.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>(), vec![4, 4]);
+}

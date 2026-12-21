@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 0.5 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 0.6 · digital y analógica")
 
 
 def page(c, doc):
@@ -155,7 +155,8 @@ table([["Botón", "Qué hace"],
        ["Paso", "Avanza medio periodo de reloj: dos pasos son un ciclo completo. Los biestables cambian en el flanco de subida."],
        ["Reloj", "Deja correr el reloj a la velocidad del deslizador (pasos por segundo). Vuelve a pulsar para parar."],
        ["Reiniciar", "Pone a 0 biestables, contadores y registros, devuelve las RAM a su contenido inicial y borra el cronograma."],
-       ["Cronograma", "Muestra u oculta las señales en el tiempo: relojes, interruptores y LED. Ponles nombre para reconocerlas."],
+       ["Cronograma", "Muestra u oculta las señales en el tiempo: relojes, interruptores, LED, números y visores. Un bus se dibuja como una banda con su valor escrito. Pasa el dedo por encima: una línea vertical lee todas las señales en ese instante."],
+       ["Guardar como bloque", "Convierte el circuito en una pieza para usar dentro de otros (apartado «Tus propios bloques»)."],
        ["Tabla de verdad", "Prueba todas las combinaciones de los interruptores y apunta cada LED. Solo para circuitos sin biestables ni reloj. Desde ella, un botón lleva cada salida a Karnaugh."]], [0.27, 0.73])
 P("Si aparece el aviso <b>«No se estabiliza»</b> hay un lazo de puertas que oscila (por ejemplo, un número impar de inversores en anillo).")
 H2("Componentes")
@@ -163,8 +164,30 @@ table([["Familia", "Piezas", "Notas"],
        ["Entradas y salidas", "Interruptor, Reloj, Constante 0, Constante 1, LED, Display de 7 segmentos", "El display recibe un número de 4 bits (8, 4, 2, 1) y lo muestra en hexadecimal."],
        ["Puertas", "NOT, Buffer, AND, OR, NAND, NOR, XOR, XNOR", "De 2 a 8 entradas (botones − y + al seleccionarla). Una entrada sin cable no cuenta."],
        ["Biestables", "D, JK, T, SR y Latch D", "Activos por flanco de subida, con salidas Q y Q'. El latch es transparente mientras EN vale 1."],
-       ["Bloques", "Multiplexor 2:1 y 4:1, Decodificador 2:4 y 3:8, Sumador de 4 bits, Contador de 4 bits, Registro de 4 bits", "El contador tiene EN (si no se conecta, cuenta siempre) y CLR síncrono. Contador y registro muestran su valor."],
+       ["Bloques", "Multiplexor 2:1 y 4:1, Decodificador 2:4 y 3:8, Sumador de 4 bits, Contador de 4 bits, Registro de 4 bits, Registro de desplazamiento, Contador arriba/abajo", "El contador tiene EN (si no se conecta, cuenta siempre) y CLR síncrono. El registro de desplazamiento mete el bit de entrada en cada flanco. El contador arriba/abajo sube con UP a 1 (o sin cable) y baja con UP a 0."],
+       ["Buses", "Número, Visor, Unir bits, Separar bits, Sumador, Comparador, Multiplexor, Registro y Contador con carga, de 4 u 8 bits", "Ver el apartado «Buses»."],
+       ["Mis bloques", "Los circuitos que has guardado como bloque", "Aparece cuando hay al menos uno."],
        ["Memorias", "ROM 4×4 y 16×8, RAM 4×4 y 16×4", "Ver el apartado siguiente."]], [0.2, 0.42, 0.38])
+H2("Buses")
+pic("buses", "Un acumulador: en cada flanco el registro guarda lo que tenía más 3. Los cables gruesos son buses de 4 bits; abajo, el cronograma con los valores.", 0.85)
+P("Un <b>bus</b> es un cable grueso que lleva un número entero (4 u 8 bits) en lugar de un solo bit. Así un sumador de 8 bits son tres cables y no veinticuatro.")
+table([["Pieza", "Qué hace"],
+       ["Número", "Una entrada con un número. Selecciónala y escribe el valor en decimal, o cámbialo con los botones − y +."],
+       ["Visor", "Enseña el valor del bus en hexadecimal y en decimal."],
+       ["Unir bits / Separar bits", "Pasan de cables sueltos a bus y al revés. El primer terminal es el bit de más peso."],
+       ["Sumador", "S = A + B + Cin, con acarreo de salida Cout."],
+       ["Comparador", "Tres salidas de un bit: A mayor, A igual y A menor que B."],
+       ["Multiplexor", "Deja pasar el bus A (S = 0) o el B (S = 1)."],
+       ["Registro", "Guarda D en el flanco de subida si EN vale 1 (o no tiene cable)."],
+       ["Contador con carga", "En cada flanco, por este orden de prioridad: CLR lo pone a 0, LOAD carga D, y si EN vale 1 cuenta hacia arriba (UP a 1 o sin cable) o hacia abajo (UP a 0)."]], [0.27, 0.73])
+P("Solo se pueden unir terminales del mismo ancho: si intentas llevar un bus de 4 bits a una entrada de 1 bit, la app no hace el cable y te dice los dos anchos. Para pasar de uno a otro usa «Unir bits» o «Separar bits».", note)
+H2("Tus propios bloques")
+pic("bloques", "Un sumador de 2 bits hecho con dos bloques «Sumador completo», en la interfaz Esquema clásico.", 0.85)
+steps(["Monta el circuito y pon nombre a sus interruptores (serán las <b>entradas</b> del bloque) y a sus LED y visores (serán las <b>salidas</b>). Guarda el proyecto con el nombre que quieras para el bloque.",
+       "Pulsa <b>Guardar como bloque</b>. Un aviso dice cuántas entradas y salidas tiene.",
+       "En Componentes aparece la familia <b>Mis bloques</b>. Añádelo las veces que quieras: es una caja con los nombres de sus terminales.",
+       "Borra o cambia el circuito de la hoja y monta el nuevo con tus bloques. Cada bloque que pones lleva su copia del circuito, así que cambiar luego el original no cambia los que ya están puestos."])
+P("Un bloque puede tener biestables y reloj dentro (cada copia recuerda su estado) y puede llevar otros bloques dentro, hasta seis niveles. Los bloques se guardan con el proyecto .jsim.", note)
 H2("Memorias")
 pic("memoria", "Una ROM con la tabla de cuadrados: la dirección 3 da 9 en el display.", 0.8)
 steps(["<b>ROM</b>: selecciónala y pulsa <b>Editar contenido</b>. Escribe una palabra por dirección; al lado se ve en binario.",
@@ -313,7 +336,7 @@ for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, 
           "Los modelos son los sencillos de clase: diodo exponencial con ruptura, bipolar de Ebers-Moll, MOSFET cuadrático y operacional con ganancia, saturación y un polo. De un .model de fabricante solo se usan los parámetros que esos modelos tienen; capacidades internas, tiempos de conmutación y temperatura se ignoran. Un .subckt funciona si por dentro usa las piezas admitidas.",
           "No hay fuentes controladas por corriente (F, H), líneas de transmisión, ni análisis de ruido o paramétrico. En las listas no se admiten parámetros entre llaves ({R}) ni .param.",
           "No se pueden mezclar piezas digitales y analógicas en un mismo circuito: son dos pestañas separadas.",
-          "En la parte digital los cables son de un bit (no hay buses) y no hay subcircuitos. No hay texto libre en la hoja.",
+          "Los buses son de 4 u 8 bits (no de un ancho cualquiera). Un bloque propio no se puede abrir para editarlo desde la hoja donde está puesto, ni pasar de un proyecto a otro: se vuelve a guardar desde su circuito. No hay texto libre en la hoja.",
           "Los instrumentos son las sondas, el amperímetro y las gráficas con cursores y medidas; no hay un osciloscopio ni un multímetro como aparatos aparte."]:
     story.append(Paragraph(t, step, bulletText="•"))
 
