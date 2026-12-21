@@ -269,14 +269,14 @@ impl CircuitUi {
         self.picker_open = false;
     }
 
-    fn picker(&mut self, ui: &mut egui::Ui, c: &mut Circuit, blocks: &[Block], rect: Rect) {
+    fn picker(&mut self, ui: &mut egui::Ui, pal: &Palette, c: &mut Circuit, blocks: &[Block], rect: Rect) {
         ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Buscar pieza…").desired_width(f32::INFINITY));
         let wanted = crate::plain(&self.search);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if !wanted.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     for k in families().into_iter().flat_map(|f| f.1).filter(|k| crate::plain(&k.title()).contains(&wanted)) {
-                        if ui.button(k.title()).clicked() {
+                        if comp_tile(ui, pal, k).clicked() {
                             self.add(c, k, rect);
                         }
                     }
@@ -319,7 +319,7 @@ impl CircuitUi {
                 egui::CollapsingHeader::new(family).default_open(true).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         for k in kinds {
-                            if ui.button(k.title()).clicked() {
+                            if comp_tile(ui, pal, k).clicked() {
                                 self.add(c, k, rect);
                             }
                         }
@@ -577,13 +577,13 @@ impl CircuitUi {
                 ui,
                 |ui| {
                     ui.label(RichText::new("Componentes").strong());
-                    self.picker(ui, c, &blocks, full);
+                    self.picker(ui, pal, c, &blocks, full);
                 },
             );
         } else if self.picker_open {
             let mut open = true;
             egui::Window::new("Componentes").open(&mut open).collapsible(false).default_size([320.0, 420.0]).show(ui.ctx(), |ui| {
-                self.picker(ui, c, &blocks, full);
+                self.picker(ui, pal, c, &blocks, full);
             });
             self.picker_open &= open;
         }
@@ -1025,6 +1025,25 @@ fn waves(ui: &mut egui::Ui, pal: &Palette, sim: &Sim) {
             ui.ctx().request_repaint();
         }
     });
+}
+
+/// A picker button: the symbol of a part drawn above its name, the same drawing as on the sheet.
+fn comp_tile(ui: &mut egui::Ui, pal: &Palette, kind: Kind) -> egui::Response {
+    let title = kind.title();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(92.0, 70.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 5.0, if resp.hovered() { pal.accent.gamma_multiply(0.16) } else { pal.chrome });
+        let sym = Rect::from_min_max(rect.min + Vec2::new(4.0, 3.0), Pos2::new(rect.max.x - 4.0, rect.min.y + 40.0));
+        let s = size(&kind);
+        let z = ((sym.width() / s.x).min(sym.height() / s.y)).clamp(0.1, 1.1);
+        let body = Rect::from_center_size(sym.center(), Vec2::new(s.x * z, s.y * z));
+        let comp = Comp { id: 0, kind, pos: [0.0, 0.0], label: String::new(), on: false, period: 1, mem: Vec::new(), sub: None };
+        draw_part(&ui.painter_at(body), pal, &comp, body, z, false, None);
+        let galley = painter.layout(title.clone(), FontId::proportional(9.5), pal.text, rect.width() - 6.0);
+        painter.galley(Pos2::new(rect.center().x - galley.size().x / 2.0, rect.min.y + 42.0), galley, pal.text);
+    }
+    resp.on_hover_text(title)
 }
 
 fn draw_part(painter: &egui::Painter, pal: &Palette, x: &Comp, body: Rect, z: f32, selected: bool, sim: Option<(&Sim, usize)>) {

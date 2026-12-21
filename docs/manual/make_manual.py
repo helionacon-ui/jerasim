@@ -96,7 +96,7 @@ def cover(c, doc):
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
     c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 1.8 · digital y analógica")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 1.9 · digital y analógica")
 
 
 def page(c, doc):
@@ -246,7 +246,7 @@ H1("5. Analógico")
 P("Para circuitos con resistencias, condensadores, bobinas, fuentes, diodos, transistores y amplificadores operacionales. Tiene dos formas de trabajar: el <b>Esquema</b>, dibujando, y la <b>Lista de conexiones</b>, escribiendo.")
 pic("an_amp", "Un amplificador en emisor común: 10 mV de entrada (azul) y la salida amplificada e invertida (naranja).")
 H2("Dibujar el esquema")
-steps(["Pulsa una pieza de la lista (en móvil, antes <b>+ Componente</b>) y arrástrala a su sitio.",
+steps(["Pulsa una pieza de la lista (en móvil, antes <b>+ Componente</b>) y arrástrala a su sitio. Cada una muestra su símbolo con el nombre debajo.",
        "Si no la encuentras, escribe parte de su nombre en <b>Buscar pieza</b>, arriba de la lista: «555», «zener», «sonda»… (también en la pestaña Circuito).",
        "Tócala para seleccionarla: abajo se cambian su nombre y sus valores, se gira con <b>Girar</b>, se le da la vuelta con <b>Espejo</b> (izquierda por derecha) y se borra.",
        "Para unir, toca un terminal y luego otro (o arrastra de uno a otro). Los cables se trazan solos; un punto gordo es una unión.",

@@ -184,6 +184,7 @@ impl AnalogUi {
     fn picker(
         &mut self,
         ui: &mut egui::Ui,
+        pal: &Palette,
         s: &mut Schematic,
         blocks: &[jerasim_engine::circuit::Block],
         library: &jerasim_engine::userlib::UserLib,
@@ -196,7 +197,7 @@ impl AnalogUi {
                 // Every part whose name has what was typed, whatever its family.
                 ui.horizontal_wrapped(|ui| {
                     for k in PartKind::ALL.iter().flat_map(|f| f.1.iter()).filter(|k| crate::plain(k.title()).contains(&wanted)) {
-                        if ui.button(k.title()).clicked() {
+                        if part_tile(ui, pal, *k).clicked() {
                             self.add(s, *k, rect);
                         }
                     }
@@ -234,7 +235,7 @@ impl AnalogUi {
                 egui::CollapsingHeader::new(family).default_open(true).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         for k in kinds {
-                            if ui.button(k.title()).clicked() {
+                            if part_tile(ui, pal, *k).clicked() {
                                 self.add(s, *k, rect);
                             }
                         }
@@ -565,13 +566,13 @@ impl AnalogUi {
                 ui,
                 |ui| {
                     ui.label(RichText::new("Componentes").strong());
-                    self.picker(ui, s, blocks, env.library, full);
+                    self.picker(ui, pal, s, blocks, env.library, full);
                 },
             );
         } else if self.picker_open {
             let mut open = true;
             egui::Window::new("Componentes analógicos").open(&mut open).collapsible(false).default_size([320.0, 420.0]).show(ui.ctx(), |ui| {
-                self.picker(ui, s, blocks, env.library, full);
+                self.picker(ui, pal, s, blocks, env.library, full);
             });
             self.picker_open &= open;
         }
@@ -1405,6 +1406,37 @@ fn nice(v: f64) -> f64 {
 /// A knob value as the text of a parameter («200u»).
 fn knob(v: f64) -> String {
     format_value(v, "").trim().replace(' ', "").replace('µ', "u").replace('M', "Meg")
+}
+
+/// A picker button: the symbol of a part drawn above its name. The symbol is the same drawing
+/// as on the sheet, scaled into a small square and clipped to it so its value and label stay out.
+fn part_tile(ui: &mut egui::Ui, pal: &Palette, kind: PartKind) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(92.0, 70.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 5.0, if resp.hovered() { pal.accent.gamma_multiply(0.16) } else { pal.chrome });
+        let sym = Rect::from_min_max(rect.min + Vec2::new(4.0, 3.0), Pos2::new(rect.max.x - 4.0, rect.min.y + 40.0));
+        let [pw, ph] = kind.size();
+        let z = ((sym.width() / pw).min(sym.height() / ph)).clamp(0.1, 1.2);
+        let body = Rect::from_center_size(sym.center(), Vec2::new(pw * z, ph * z));
+        let to = move |q: [f32; 2]| body.min + Vec2::new(q[0], q[1]) * z;
+        let part = Part {
+            id: 0,
+            kind,
+            pos: [0.0, 0.0],
+            rot: 0,
+            label: String::new(),
+            params: kind.params().iter().map(|p| p.1.to_string()).collect(),
+            model: String::new(),
+            sub: None,
+            text: String::new(),
+            flip: false,
+        };
+        draw_part(&ui.painter_at(body), pal, &part, &to, z, false, None);
+        let galley = painter.layout(kind.title().to_string(), FontId::proportional(9.5), pal.text, rect.width() - 6.0);
+        painter.galley(Pos2::new(rect.center().x - galley.size().x / 2.0, rect.min.y + 42.0), galley, pal.text);
+    }
+    resp.on_hover_text(kind.title())
 }
 
 fn draw_part(painter: &egui::Painter, pal: &Palette, p: &Part, to: &dyn Fn([f32; 2]) -> Pos2, z: f32, selected: bool, reading: Option<&Reading>) {
