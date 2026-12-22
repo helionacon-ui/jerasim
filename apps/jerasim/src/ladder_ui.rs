@@ -162,10 +162,9 @@ impl LadderUi {
                 ui.add_space(6.0);
             }
             match project.ladder.mode {
-                Mode::Contacts => {
-                    // auto_shrink off: a shrinking scroll area can loop relayout on the web.
-                    egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| self.draw_contacts(ui, project, env));
-                }
+                // Both canvases draw straight into the panel (no ScrollArea): a painter inside a
+                // scroll area can loop relayout on the web and freeze the tab.
+                Mode::Contacts => self.draw_contacts(ui, project, env),
                 Mode::Grafcet => self.grafcet_editor(ui, project, env),
             }
         });
