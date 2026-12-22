@@ -9,6 +9,7 @@ mod circuit_ui;
 pub mod files;
 mod fsm_ui;
 mod kmap_ui;
+mod ladder_ui;
 mod logo;
 mod route;
 pub mod theme;
@@ -109,6 +110,7 @@ enum Tab {
     Fsm,
     Kmap,
     Analog,
+    Ladder,
 }
 
 impl From<Tool> for Tab {
@@ -118,6 +120,7 @@ impl From<Tool> for Tab {
             Tool::Fsm => Tab::Fsm,
             Tool::Kmap => Tab::Kmap,
             Tool::Analog => Tab::Analog,
+            Tool::Ladder => Tab::Ladder,
         }
     }
 }
@@ -168,6 +171,7 @@ pub struct App {
     fsm: fsm_ui::FsmUi,
     kmap: kmap_ui::KmapUi,
     analog: analog_ui::AnalogUi,
+    ladder: ladder_ui::LadderUi,
     store: Store,
     platform: Box<dyn Platform>,
     dialog: Option<Dialog>,
@@ -232,6 +236,7 @@ impl App {
             fsm: Default::default(),
             kmap: Default::default(),
             analog: Default::default(),
+            ladder: Default::default(),
             store,
             platform,
             dialog: None,
@@ -283,6 +288,7 @@ impl App {
             Some("estados") => self.tab = Tab::Fsm,
             Some("karnaugh") => self.tab = Tab::Kmap,
             Some("analogico") => self.tab = Tab::Analog,
+            Some("escalera") => self.tab = Tab::Ladder,
             _ => {}
         }
         if let Some(sub) = var("JERASIM_SUB").filter(|_| self.tab == Tab::Analog) {
@@ -364,6 +370,7 @@ impl App {
         self.circuit.reset();
         self.fsm.reset();
         self.analog.reset();
+        self.ladder.reset();
         self.dialog = None;
         self.seen = self.project.clone();
         self.past.clear();
@@ -492,6 +499,7 @@ impl App {
             Tab::Fsm => Tool::Fsm,
             Tab::Kmap => Tool::Kmap,
             Tab::Analog => Tool::Analog,
+            Tab::Ladder => Tool::Ladder,
             _ => Tool::Circuit,
         };
         let web = self.platform.can_pick_file();
@@ -669,6 +677,7 @@ impl App {
             (Tab::Fsm, if narrow { "Estados" } else { "Máquina de estados" }),
             (Tab::Kmap, "Karnaugh"),
             (Tab::Analog, "Analógico"),
+            (Tab::Ladder, "Automatización"),
         ] {
             if ui.selectable_label(self.tab == t, name).clicked() {
                 self.tab = t;
@@ -1194,6 +1203,7 @@ impl eframe::App for App {
                         .show(ui, |ui| self.kmap.show(ui, &mut self.project.kmap, &mut env));
                 }
                 Tab::Analog => self.analog.show(ui, &mut self.project, &mut env),
+                Tab::Ladder => self.ladder.show(ui, &mut self.project, &mut env),
             }
         });
         if let Some((text, error)) = say {

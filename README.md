@@ -22,6 +22,10 @@ abren los mismos archivos.
   MOSFET y operacionales, con una biblioteca de modelos (1N4148, 2N2222, BC547, TL081…). Punto
   de trabajo, transitorio con paso variable, Bode y barrido. Gráficas con cursor conjunto,
   cursores A/B, medidas y espectro. Sondas de tensión, diferencial y amperímetro.
+- **Automatización**: lógica de control industrial, con dos vistas que se ejecutan en vivo
+  (ciclo de scan, entradas conmutables): **escalera** (contactos NA/NC, bobinas, Set/Reset,
+  temporizadores TON/TOF y contadores) y **GRAFCET** (etapas, transiciones con receptividad y
+  temporización, acciones y lazos). Ejemplos de arranque de motores, estrella-triángulo y GRAFCET.
 - **Instrumentos** como aparatos: generador de funciones, multímetro (V, A y ohmios, continua y
   alterna), osciloscopio de dos canales con disparo, modo XY y modo en vivo, analizador de Bode y vatímetro
   con factor de potencia.

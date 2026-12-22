@@ -7,6 +7,7 @@ pub mod asc;
 pub mod circuit;
 pub mod exercise;
 pub mod fsm;
+pub mod ladder;
 pub mod library;
 pub mod logic;
 pub mod schematic;
@@ -25,6 +26,7 @@ pub enum Tool {
     Fsm,
     Kmap,
     Analog,
+    Ladder,
 }
 
 /// A Karnaugh map being worked on: its variables (the first is the most significant bit) and
@@ -72,6 +74,8 @@ pub struct Project {
     pub blocks: Vec<circuit::Block>,
     #[serde(default)]
     pub analog: schematic::Schematic,
+    #[serde(default)]
+    pub ladder: ladder::Ladder,
     /// The circuit written as a list of connections, for those who prefer it to the drawing.
     #[serde(default)]
     pub netlist: String,
@@ -434,6 +438,125 @@ pub fn examples() -> Vec<(&'static str, Project)> {
             e.0 = g.subject;
         }
     }
+    // Automatización industrial: escalera (diagrama de contactos) y GRAFCET.
+    use ladder::{Grafcet, Ladder, Mode, Out, Rung, Step, Trans};
+    let rung = |cond: &str, out: Out| Rung { cond: cond.into(), out };
+    let step = |id: u32, initial: bool, actions: &[&str], x: f32, y: f32| Step { id, initial, actions: names(actions), pos: [x, y] };
+    let trans = |up: &[u32], down: &[u32], cond: &str, delay: u32| Trans { up: up.to_vec(), down: down.to_vec(), cond: cond.into(), delay };
+
+    out.push((
+        "Automatización industrial",
+        Project {
+            name: "Arranque directo con enclavamiento".into(),
+            tool: Tool::Ladder,
+            ladder: Ladder {
+                mode: Mode::Contacts,
+                inputs: names(&["m", "p"]),
+                rungs: vec![rung("(m+K1)·!p", Out::Coil("K1".into())), rung("K1", Out::Coil("M".into()))],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ));
+    out.push((
+        "Automatización industrial",
+        Project {
+            name: "Inversión de giro con enclavamiento".into(),
+            tool: Tool::Ladder,
+            ladder: Ladder {
+                mode: Mode::Contacts,
+                inputs: names(&["d", "i", "p"]),
+                rungs: vec![rung("(d+K1)·!p·!K2", Out::Coil("K1".into())), rung("(i+K2)·!p·!K1", Out::Coil("K2".into()))],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ));
+    out.push((
+        "Automatización industrial",
+        Project {
+            name: "Arranque estrella-triángulo".into(),
+            tool: Tool::Ladder,
+            ladder: Ladder {
+                mode: Mode::Contacts,
+                inputs: names(&["m", "p"]),
+                rungs: vec![
+                    rung("(m+K1)·!p", Out::Coil("K1".into())),
+                    rung("K1", Out::TimerOn { name: "T1".into(), ms: 3000 }),
+                    rung("K1·!T1", Out::Coil("Y".into())),
+                    rung("K1·T1", Out::Coil("D".into())),
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ));
+    out.push((
+        "Automatización industrial",
+        Project {
+            name: "Cinta con contador de piezas".into(),
+            tool: Tool::Ladder,
+            ladder: Ladder {
+                mode: Mode::Contacts,
+                inputs: names(&["s", "r"]),
+                rungs: vec![rung("s", Out::Counter { name: "C1".into(), preset: 5, reset: "r".into() }), rung("C1", Out::Coil("L".into()))],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ));
+    out.push((
+        "Automatización industrial",
+        Project {
+            name: "GRAFCET de marcha y paro".into(),
+            tool: Tool::Ladder,
+            ladder: Ladder {
+                mode: Mode::Grafcet,
+                inputs: names(&["m", "p"]),
+                grafcet: Grafcet {
+                    steps: vec![step(0, true, &[], 160.0, 60.0), step(1, false, &["M"], 160.0, 200.0)],
+                    trans: vec![trans(&[0], &[1], "m", 0), trans(&[1], &[0], "p", 0)],
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ));
+    out.push((
+        "Automatización industrial",
+        Project {
+            name: "GRAFCET temporizado".into(),
+            tool: Tool::Ladder,
+            ladder: Ladder {
+                mode: Mode::Grafcet,
+                inputs: names(&["m"]),
+                grafcet: Grafcet {
+                    steps: vec![step(0, true, &[], 160.0, 60.0), step(1, false, &["M"], 160.0, 200.0)],
+                    trans: vec![trans(&[0], &[1], "m", 0), trans(&[1], &[0], "", 3000)],
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ));
+    out.push((
+        "Automatización industrial",
+        Project {
+            name: "GRAFCET de un ciclo con dos finales de carrera".into(),
+            tool: Tool::Ladder,
+            ladder: Ladder {
+                mode: Mode::Grafcet,
+                inputs: names(&["m", "a", "b"]),
+                grafcet: Grafcet {
+                    steps: vec![step(0, true, &[], 160.0, 60.0), step(1, false, &["A"], 160.0, 200.0), step(2, false, &["B"], 160.0, 340.0)],
+                    trans: vec![trans(&[0], &[1], "m", 0), trans(&[1], &[2], "a", 0), trans(&[2], &[0], "b", 0)],
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ));
+
     let order = |subject: &str| GUIDES.iter().position(|g| g.1 == subject).unwrap_or(usize::MAX);
     out.sort_by_key(|e| (order(e.0), GUIDES.iter().position(|g| e.1.name.starts_with(g.0)).unwrap_or(usize::MAX)));
     out
@@ -688,6 +811,63 @@ const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
         "Sistemas-basados-en-microprocesador",
         "tema-05.html",
         "T5 El temporizador TMR0 y el divisor de frecuencias",
+    ),
+    // Automatización industrial: escalera y GRAFCET.
+    (
+        "Arranque directo con enclavamiento",
+        "Automatización industrial",
+        "Automatizaci-n-industrial",
+        "tema-04.html",
+        "T4 Circuito de mando y circuito de potencia",
+    ),
+    (
+        "Arranque directo con enclavamiento",
+        "Automatización industrial",
+        "Automatizaci-n-industrial",
+        "tema-09.html",
+        "T9 Del GRAFCET al diagrama de contactos",
+    ),
+    (
+        "Inversión de giro con enclavamiento",
+        "Automatización industrial",
+        "Automatizaci-n-industrial",
+        "tema-05.html",
+        "T5 Arranque de motores e inversión de giro",
+    ),
+    (
+        "Arranque estrella-triángulo",
+        "Automatización industrial",
+        "Automatizaci-n-industrial",
+        "tema-05.html",
+        "T5 Arranque de motores e inversión de giro",
+    ),
+    (
+        "Cinta con contador de piezas",
+        "Automatización industrial",
+        "Automatizaci-n-industrial",
+        "tema-07.html",
+        "T7 Estructuras: alternativas, paralelas, contadores y saltos",
+    ),
+    (
+        "GRAFCET de marcha y paro",
+        "Automatización industrial",
+        "Automatizaci-n-industrial",
+        "tema-06.html",
+        "T6 GRAFCET: etapas, transiciones y receptividades",
+    ),
+    (
+        "GRAFCET temporizado",
+        "Automatización industrial",
+        "Automatizaci-n-industrial",
+        "tema-06.html",
+        "T6 GRAFCET: etapas, transiciones y receptividades",
+    ),
+    (
+        "GRAFCET de un ciclo con dos finales de carrera",
+        "Automatización industrial",
+        "Automatizaci-n-industrial",
+        "tema-07.html",
+        "T7 Estructuras: alternativas, paralelas, contadores y saltos",
     ),
 ];
 

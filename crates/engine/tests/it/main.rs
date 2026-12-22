@@ -1704,3 +1704,78 @@ fn the_digital_exercises_generate_and_correct_themselves() {
     assert_eq!(check("3", 3.0, 0.02), Some(true));
     assert_eq!(check("4", 3.0, 0.02), Some(false));
 }
+
+#[test]
+fn ladder_and_grafcet_run_as_worked_by_hand() {
+    use jerasim_engine::ladder::Sim;
+
+    // Self-holding start: pressing «m» latches K1 (and the motor); it stays when «m» is
+    // released and only drops when the stop «p» is pressed.
+    let p = example("Arranque directo con enclavamiento");
+    let l = &p.ladder;
+    let mut s = Sim::new(l);
+    s.set_input("m", true);
+    s.scan(l, 0);
+    assert!(s.value("K1") && s.value("M"), "arranca con m");
+    s.set_input("m", false);
+    s.scan(l, 0);
+    assert!(s.value("K1"), "se mantiene sin m (enclavamiento)");
+    s.set_input("p", true);
+    s.scan(l, 0);
+    assert!(!s.value("K1") && !s.value("M"), "para con p");
+
+    // Star-delta: star while the timer runs, delta after 3 s.
+    let p = example("Arranque estrella-triángulo");
+    let l = &p.ladder;
+    let mut s = Sim::new(l);
+    s.set_input("m", true);
+    s.scan(l, 0);
+    assert!(s.value("Y") && !s.value("D"), "arranca en estrella");
+    s.scan(l, 1000);
+    assert!(s.value("Y") && !s.value("D"), "sigue en estrella antes de 3 s");
+    s.scan(l, 2000);
+    assert!(!s.value("Y") && s.value("D"), "pasa a triángulo a los 3 s");
+
+    // Up counter: the lamp lights after five pieces and clears on reset.
+    let p = example("Cinta con contador de piezas");
+    let l = &p.ladder;
+    let mut s = Sim::new(l);
+    for _ in 0..5 {
+        s.set_input("s", true);
+        s.scan(l, 0);
+        s.set_input("s", false);
+        s.scan(l, 0);
+    }
+    assert_eq!(s.count("C1"), 5);
+    assert!(s.value("L"), "lote completo a las 5 piezas");
+    s.set_input("r", true);
+    s.scan(l, 0);
+    assert!(!s.value("L") && s.count("C1") == 0, "el reset borra la cuenta");
+
+    // GRAFCET start/stop: «m» moves to the working step (motor on), «p» back to rest.
+    let p = example("GRAFCET de marcha y paro");
+    let l = &p.ladder;
+    let mut s = Sim::new(l);
+    assert!(s.active(0) && !s.active(1), "empieza en la etapa inicial");
+    s.set_input("m", true);
+    s.scan(l, 0);
+    assert!(s.active(1) && !s.active(0) && s.value("M"), "franquea con m y acciona M");
+    s.set_input("m", false);
+    s.set_input("p", true);
+    s.scan(l, 0);
+    assert!(s.active(0) && !s.value("M"), "vuelve con p");
+
+    // Timed GRAFCET: it returns on its own 3 s after the step becomes active.
+    let p = example("GRAFCET temporizado");
+    let l = &p.ladder;
+    let mut s = Sim::new(l);
+    s.set_input("m", true);
+    s.scan(l, 0);
+    assert!(s.active(1), "franquea con m");
+    s.set_input("m", false);
+    s.scan(l, 1000);
+    assert!(s.active(1), "aún no, antes de 3 s");
+    s.scan(l, 2000);
+    s.scan(l, 0);
+    assert!(s.active(0) && !s.value("M"), "vuelve solo a los 3 s");
+}
