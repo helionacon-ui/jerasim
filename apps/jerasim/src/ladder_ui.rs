@@ -141,9 +141,8 @@ impl LadderUi {
         let pal = env.pal;
         let sim = self.sim.as_ref().unwrap();
         let get = |name: &str| sim.value(name);
-        let width = ui.available_width().max(560.0);
         if project.ladder.rungs.is_empty() {
-            let (resp, p) = ui.allocate_painter(Vec2::new(width, 120.0), Sense::hover());
+            let (resp, p) = ui.allocate_painter(Vec2::new(680.0, 120.0), Sense::hover());
             p.text(
                 resp.rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -169,6 +168,10 @@ impl LadderUi {
             .collect();
         let row_h = |nh: f32| (nh + 34.0).max(70.0);
         let total: f32 = nets.iter().map(|(_, _, nh)| row_h(*nh)).sum::<f32>() + 12.0;
+        // The width comes from the content (widest rung + room for the coil and rails), never
+        // from the viewport: sizing a scroll area by its own available width can loop on the web.
+        let widest = nets.iter().map(|(_, nw, _)| *nw).fold(0.0_f32, f32::max);
+        let width = (widest + 330.0).max(680.0);
         let (resp, p) = ui.allocate_painter(Vec2::new(width, total), Sense::hover());
         let rect = resp.rect;
         let left = rect.left() + 20.0;
@@ -271,9 +274,9 @@ impl LadderUi {
         let sim = self.sim.as_ref().unwrap();
         let g = &project.ladder.grafcet;
         if g.steps.is_empty() {
-            let (_, p) = ui.allocate_painter(egui::Vec2::new(ui.available_width().max(360.0), 120.0), egui::Sense::hover());
+            let (resp, p) = ui.allocate_painter(egui::Vec2::new(560.0, 120.0), egui::Sense::hover());
             p.text(
-                p.clip_rect().center(),
+                resp.rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "Aún no hay etapas. Pulsa «Editar» y «+ Etapa», o abre un ejemplo desde «Ejemplos».",
                 FontId::proportional(14.0),
@@ -284,9 +287,11 @@ impl LadderUi {
         let n = g.steps.len().max(1);
         let box_w = 46.0;
         let gap = 116.0;
-        let col_x = ui.available_width().max(360.0) * 0.38;
+        // A fixed canvas width (content-derived), never the viewport's, to avoid a scroll-area loop.
+        let width = 560.0;
+        let col_x = width * 0.32;
         let height = 80.0 + gap * n as f32;
-        let (resp, p) = ui.allocate_painter(Vec2::new(ui.available_width().max(360.0), height), Sense::hover());
+        let (resp, p) = ui.allocate_painter(Vec2::new(width, height), Sense::hover());
         let rect = resp.rect;
         let y_of = |i: usize| rect.top() + 60.0 + gap * i as f32;
         let x = rect.left() + col_x;
