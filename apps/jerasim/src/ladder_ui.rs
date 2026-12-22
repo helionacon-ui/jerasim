@@ -126,9 +126,12 @@ impl LadderUi {
         }
 
         self.top_bar(ui, project, env);
-        // Contacts use the form editor; GRAFCET has its own graphical editor on the canvas.
-        if self.editor && project.ladder.mode == Mode::Contacts {
-            self.edit_panel(ui, project, env);
+        // The editing panels go here (top-level panels), not nested inside the central panel.
+        if self.editor {
+            match project.ladder.mode {
+                Mode::Contacts => self.edit_panel(ui, project, env),
+                Mode::Grafcet => self.grafcet_toolbar(ui, project, env),
+            }
         }
         self.input_bar(ui, project, env);
 
@@ -388,10 +391,6 @@ impl LadderUi {
                 .collect()
         };
 
-        if editing {
-            self.grafcet_toolbar(ui, project, env);
-        }
-
         let g = &mut project.ladder.grafcet;
         let avail = ui.available_size();
         let (resp, p) = ui.allocate_painter(Vec2::new(avail.x.max(400.0), avail.y.max(260.0)), Sense::click_and_drag());
@@ -529,7 +528,7 @@ impl LadderUi {
     /// The GRAFCET editor's toolbar: add, connect, delete and edit the selection.
     fn grafcet_toolbar(&mut self, ui: &mut egui::Ui, project: &mut Project, env: &Env) {
         let pal = env.pal;
-        egui::Panel::top("gc_tools").frame(egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::symmetric(8, 6))).show(ui, |ui| {
+        egui::Panel::bottom("gc_tools").frame(egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::symmetric(8, 6))).show(ui, |ui| {
             let g = &mut project.ladder.grafcet;
             ui.horizontal_wrapped(|ui| {
                 if ui.add_enabled(g.steps.len() < 10, egui::Button::new("+ Etapa")).clicked() {
