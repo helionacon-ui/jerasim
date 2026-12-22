@@ -115,11 +115,6 @@ impl LadderUi {
         if self.speed == 0.0 {
             self.speed = 1.0;
         }
-        // Rebuild the running state when the program changes (an edit, or a new file).
-        if self.sim.is_none() || self.built != project.ladder {
-            self.sim = Some(Sim::new(&project.ladder));
-            self.built = project.ladder.clone();
-        }
         if self.inputs_for != project.ladder.inputs {
             self.inputs_txt = project.ladder.inputs.join(" ");
             self.inputs_for = project.ladder.inputs.clone();
@@ -134,6 +129,14 @@ impl LadderUi {
             }
         }
         self.input_bar(ui, project, env);
+
+        // Rebuild the running state when the program changes (an edit, a new file, or a mode switch
+        // that called reset()). This MUST run after the bars: top_bar's mode button calls reset()
+        // (sim = None), and draw_contacts unwraps sim, so a stale None here froze the web tab.
+        if self.sim.is_none() || self.built != project.ladder {
+            self.sim = Some(Sim::new(&project.ladder));
+            self.built = project.ladder.clone();
+        }
 
         // Advance the simulation.
         let now = ui.input(|i| i.time);
@@ -226,7 +229,9 @@ impl LadderUi {
 
     fn draw_contacts(&mut self, ui: &mut egui::Ui, project: &Project, env: &Env) {
         let pal = env.pal;
-        let sim = self.sim.as_ref().unwrap();
+        // Never unwrap: if the sim is momentarily absent, skip this frame instead of panicking
+        // (a panic freezes the whole web tab).
+        let Some(sim) = self.sim.as_ref() else { return };
         let get = |name: &str| sim.value(name);
         if project.ladder.rungs.is_empty() {
             let (resp, p) = ui.allocate_painter(Vec2::new(680.0, 120.0), Sense::hover());
@@ -290,7 +295,7 @@ impl LadderUi {
     /// the caller can run the wire on to the right rail.
     fn draw_coil(&self, p: &egui::Painter, c: Pos2, out: &Out, hot: bool, env: &Env) -> f32 {
         let pal = env.pal;
-        let sim = self.sim.as_ref().unwrap();
+        let Some(sim) = self.sim.as_ref() else { return 0.0 };
         let col = if hot { pal.wire_on } else { pal.part };
         let name = out.signal();
         let lit = sim.value(name);
