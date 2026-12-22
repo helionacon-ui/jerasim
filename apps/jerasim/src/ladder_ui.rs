@@ -32,6 +32,70 @@ pub struct LadderUi {
     /// GRAFCET editor: what is selected, and the step a new transition starts from.
     gsel: GSel,
     glink: Option<u32>,
+    /// Ladder editor: the selected rung and the contact being staged to add.
+    sel_rung: Option<usize>,
+    stage: String,
+    stage_nc: bool,
+}
+
+/// A contact: the signal name and whether it is normally-closed.
+type Lit = (String, bool);
+
+/// Parses a condition into series columns of parallel contacts. None for anything that is not a
+/// plain series-of-parallels of single contacts (an «advanced» expression, kept as text).
+fn cond_cols(cond: &str) -> Option<Vec<Vec<Lit>>> {
+    if cond.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    let e = logic::parse(cond).ok()?;
+    fn lit_of(e: &Expr) -> Option<Lit> {
+        match e {
+            Expr::Var(n) => Some((n.clone(), false)),
+            Expr::Not(b) => match b.as_ref() {
+                Expr::Var(n) => Some((n.clone(), true)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    fn ors(e: &Expr, out: &mut Vec<Lit>) -> bool {
+        match e {
+            Expr::Or(a, b) => ors(a, out) && ors(b, out),
+            _ => match lit_of(e) {
+                Some(l) => {
+                    out.push(l);
+                    true
+                }
+                None => false,
+            },
+        }
+    }
+    fn ands(e: &Expr, cols: &mut Vec<Vec<Lit>>) -> bool {
+        match e {
+            Expr::And(a, b) => ands(a, cols) && ands(b, cols),
+            _ => {
+                let mut c = Vec::new();
+                if ors(e, &mut c) {
+                    cols.push(c);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+    let mut cols = Vec::new();
+    ands(&e, &mut cols).then_some(cols)
+}
+
+/// Writes series columns of parallel contacts back as a condition.
+fn cols_cond(cols: &[Vec<Lit>]) -> String {
+    let lit = |(n, nc): &Lit| if *nc { format!("!{n}") } else { n.clone() };
+    cols.iter()
+        .filter(|c| !c.is_empty())
+        .map(|c| if c.len() == 1 { lit(&c[0]) } else { format!("({})", c.iter().map(lit).collect::<Vec<_>>().join("+")) })
+        .collect::<Vec<_>>()
+        .join("·")
 }
 
 impl LadderUi {
@@ -39,6 +103,11 @@ impl LadderUi {
         self.sim = None;
         self.running = false;
         self.last = None;
+    }
+
+    /// Desktop preview only: open the editor (JERASIM_EDIT).
+    pub fn open_editor(&mut self) {
+        self.editor = true;
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, project: &mut Project, env: &mut Env) {
@@ -558,7 +627,11 @@ impl LadderUi {
                     }
                 });
                 ui.separator();
-                egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(190.0).show(ui, |ui| edit_contacts(ui, &mut project.ladder, pal));
+                let (sel, stage, nc) = (&mut self.sel_rung, &mut self.stage, &mut self.stage_nc);
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .max_height(220.0)
+                    .show(ui, |ui| edit_contacts(ui, &mut project.ladder, sel, stage, nc, pal));
             },
         );
     }
@@ -744,26 +817,117 @@ fn trans_geom(t: &Trans, g: &Grafcet, rect: Rect, box_w: f32) -> Option<(Pos2, P
     Some((up_pt, dn_pt, bar, backward, rx))
 }
 
-fn edit_contacts(ui: &mut egui::Ui, l: &mut Ladder, pal: &crate::theme::Palette) {
+fn edit_contacts(
+    ui: &mut egui::Ui,
+    l: &mut Ladder,
+    sel_rung: &mut Option<usize>,
+    stage: &mut String,
+    stage_nc: &mut bool,
+    pal: &crate::theme::Palette,
+) {
     let mut remove = None;
+    let mut rm_contact: Option<(usize, usize, usize)> = None;
     for (i, r) in l.rungs.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            ui.label(format!("{}", i + 1));
-            ui.add(egui::TextEdit::singleline(&mut r.cond).hint_text("(m+K1)·!p").desired_width(180.0));
-            ui.label("→");
+        ui.horizontal_wrapped(|ui| {
+            let selected = *sel_rung == Some(i);
+            if ui.selectable_label(selected, format!(" {} ", i + 1)).clicked() {
+                *sel_rung = if selected { None } else { Some(i) };
+            }
+            match cond_cols(&r.cond) {
+                Some(cols) if !cols.is_empty() => {
+                    for (ci, col) in cols.iter().enumerate() {
+                        ui.group(|ui| {
+                            ui.horizontal(|ui| {
+                                for (li, (n, nc)) in col.iter().enumerate() {
+                                    if li > 0 {
+                                        ui.label("+");
+                                    }
+                                    ui.label(if *nc { format!("!{n}") } else { n.clone() });
+                                    if ui.small_button("x").clicked() {
+                                        rm_contact = Some((i, ci, li));
+                                    }
+                                }
+                            });
+                        });
+                    }
+                }
+                Some(_) => {
+                    ui.label(egui::RichText::new("(vacío)").color(pal.dim));
+                }
+                None => {
+                    ui.add(egui::TextEdit::singleline(&mut r.cond).hint_text("(m+K1)·!p").desired_width(150.0));
+                }
+            }
+            ui.separator();
             kind_combo(ui, i, &mut r.out);
-            if ui.small_button("✕").clicked() {
+            if ui.small_button("borrar").clicked() {
                 remove = Some(i);
             }
         });
     }
+    if let Some((i, ci, li)) = rm_contact
+        && let Some(mut cols) = cond_cols(&l.rungs[i].cond)
+        && ci < cols.len()
+        && li < cols[ci].len()
+    {
+        cols[ci].remove(li);
+        if cols[ci].is_empty() {
+            cols.remove(ci);
+        }
+        l.rungs[i].cond = cols_cond(&cols);
+    }
     if let Some(i) = remove {
         l.rungs.remove(i);
+        *sel_rung = None;
     }
+    ui.separator();
     if ui.button("+ Peldaño").clicked() {
         l.rungs.push(Rung { cond: String::new(), out: Out::Coil(String::new()) });
+        *sel_rung = Some(l.rungs.len() - 1);
     }
-    ui.colored_label(pal.dim, "Contacto NA: S1 · Contacto NC: !S1 · Serie: · o yuxtapuesto · Paralelo: +");
+    // The staging bar: add a contact to the selected rung.
+    if let Some(i) = *sel_rung
+        && i < l.rungs.len()
+    {
+        {
+            let structured = cond_cols(&l.rungs[i].cond).is_some();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Añadir a {}:", i + 1));
+                if ui.selectable_label(!*stage_nc, "NA").on_hover_text("Contacto abierto").clicked() {
+                    *stage_nc = false;
+                }
+                if ui.selectable_label(*stage_nc, "NC").on_hover_text("Contacto cerrado").clicked() {
+                    *stage_nc = true;
+                }
+                ui.add(egui::TextEdit::singleline(stage).hint_text("señal").desired_width(60.0));
+                let name = stage.trim().to_string();
+                let ok = structured && !name.is_empty();
+                if ui.add_enabled(ok, egui::Button::new("+ en serie")).clicked() {
+                    let mut cols = cond_cols(&l.rungs[i].cond).unwrap_or_default();
+                    cols.push(vec![(name.clone(), *stage_nc)]);
+                    l.rungs[i].cond = cols_cond(&cols);
+                    stage.clear();
+                }
+                if ui.add_enabled(ok, egui::Button::new("+ en paralelo")).on_hover_text("En rama con el último contacto").clicked() {
+                    let mut cols = cond_cols(&l.rungs[i].cond).unwrap_or_default();
+                    if let Some(last) = cols.last_mut() {
+                        last.push((name.clone(), *stage_nc));
+                    } else {
+                        cols.push(vec![(name.clone(), *stage_nc)]);
+                    }
+                    l.rungs[i].cond = cols_cond(&cols);
+                    stage.clear();
+                }
+                if !structured {
+                    ui.label(egui::RichText::new("(este peldaño se edita como texto)").color(pal.dim).small());
+                }
+            });
+        }
+    }
+    ui.colored_label(
+        pal.dim,
+        "Selecciona un peldaño y añade contactos: NA = abierto, NC = cerrado; «en serie» uno tras otro, «en paralelo» en rama. El nombre es la señal (m, p, K1…). La salida se elige a la derecha.",
+    );
 }
 
 fn kind_combo(ui: &mut egui::Ui, i: usize, out: &mut Out) {

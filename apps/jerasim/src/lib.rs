@@ -297,6 +297,9 @@ impl App {
             Some("micro") => self.tab = Tab::Pic,
             _ => {}
         }
+        if var("JERASIM_EDIT").is_some() {
+            self.ladder.open_editor();
+        }
         if let Some(sub) = var("JERASIM_SUB").filter(|_| self.tab == Tab::Analog) {
             self.analog.open_sub(&sub, &mut self.project);
         } else if let Some(sub) = var("JERASIM_SUB") {
