@@ -16,6 +16,15 @@ enum GSel {
     Trans(usize),
 }
 
+/// A drag in progress on the ladder contact canvas.
+#[derive(Clone, Copy, PartialEq)]
+enum LadDrag {
+    /// A fresh contact dragged from the palette (nc = normally closed).
+    New(bool),
+    /// An existing contact being moved: (rung, column, branch).
+    Move(usize, usize, usize),
+}
+
 #[derive(Default)]
 pub struct LadderUi {
     sim: Option<Sim>,
@@ -32,10 +41,15 @@ pub struct LadderUi {
     /// GRAFCET editor: what is selected, and the step a new transition starts from.
     gsel: GSel,
     glink: Option<u32>,
-    /// Ladder editor: the selected rung and the contact being staged to add.
+    /// Ladder editor: the selected rung (its output is being edited) and the contact being staged.
     sel_rung: Option<usize>,
     stage: String,
     stage_nc: bool,
+    /// Ladder contact canvas: the drag in progress, the selected contact, and whose name `stage`
+    /// currently holds (so the rename field reloads when the selection changes).
+    lad_drag: Option<LadDrag>,
+    lad_sel: Option<(usize, usize, usize)>,
+    stage_src: Option<(usize, usize, usize)>,
 }
 
 /// A contact: the signal name and whether it is normally-closed.
@@ -124,7 +138,7 @@ impl LadderUi {
         // The editing panels go here (top-level panels), not nested inside the central panel.
         if self.editor {
             match project.ladder.mode {
-                Mode::Contacts => self.edit_panel(ui, project, env),
+                Mode::Contacts => self.contacts_bar(ui, project, env),
                 Mode::Grafcet => self.grafcet_toolbar(ui, project, env),
             }
         }
@@ -167,6 +181,7 @@ impl LadderUi {
             match project.ladder.mode {
                 // Both canvases draw straight into the panel (no ScrollArea): a painter inside a
                 // scroll area can loop relayout on the web and freeze the tab.
+                Mode::Contacts if self.editor => self.contacts_canvas(ui, project, env),
                 Mode::Contacts => self.draw_contacts(ui, project, env),
                 Mode::Grafcet => self.grafcet_editor(ui, project, env),
             }
@@ -625,27 +640,319 @@ impl LadderUi {
 
     // ---- The simple editor ----
 
-    fn edit_panel(&mut self, ui: &mut egui::Ui, project: &mut Project, env: &Env) {
+    /// The drag-and-drop contact editor: a palette at the top (NA / NC / a trash zone), and the
+    /// rungs below as a grid. Drag a palette contact onto a rung to add it; drag a placed contact
+    /// to move it (or onto the trash to remove it); tap one to select it for renaming.
+    fn contacts_canvas(&mut self, ui: &mut egui::Ui, project: &mut Project, env: &Env) {
         let pal = env.pal;
-        egui::Panel::bottom("lad_edit").resizable(true).frame(egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::same(8))).show(
-            ui,
-            |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Entradas:");
-                    if ui.add(egui::TextEdit::singleline(&mut self.inputs_txt).desired_width(180.0)).changed() {
-                        let v: Vec<String> = self.inputs_txt.split_whitespace().map(|s| s.to_string()).collect();
-                        project.ladder.inputs = v.clone();
-                        self.inputs_for = v;
+        let (cw, ch, px, py) = (CELL_W, 44.0_f32, CELL_W + 22.0, 44.0_f32 + 14.0);
+        let pal_h = 56.0_f32;
+
+        let avail = ui.available_size();
+        let (resp, p) = ui.allocate_painter(Vec2::new(avail.x.max(460.0), avail.y.max(320.0)), Sense::click_and_drag());
+        let rect = resp.rect;
+        let top0 = rect.top() + pal_h;
+        let x0 = rect.left() + 46.0;
+        let rail_l = rect.left() + 34.0;
+
+        // --- palette ---
+        let na_c = Pos2::new(rect.left() + 64.0, rect.top() + 26.0);
+        let nc_c = Pos2::new(rect.left() + 150.0, rect.top() + 26.0);
+        let trash = Rect::from_center_size(Pos2::new(rect.right() - 86.0, rect.top() + 26.0), Vec2::new(150.0, 40.0));
+        p.text(Pos2::new(rect.left() + 8.0, rect.top() + 8.0), Align2::LEFT_TOP, "Arrastra:", FontId::proportional(12.0), pal.dim);
+        contact_glyph(&p, na_c, "NA", false, pal.part, pal.text, false);
+        contact_glyph(&p, nc_c, "NC", true, pal.part, pal.text, false);
+        p.rect_stroke(trash, 4.0, Stroke::new(1.5, pal.dim), egui::StrokeKind::Middle);
+        p.text(trash.center(), Align2::CENTER_CENTER, "Soltar aquí: borrar", FontId::proportional(12.0), pal.dim);
+        p.line_segment([Pos2::new(rect.left() + 6.0, top0 - 4.0), Pos2::new(rect.right() - 6.0, top0 - 4.0)], Stroke::new(1.0, pal.dim));
+
+        // --- layout the rungs (owned, so we can mutate the model afterwards) ---
+        struct Cell {
+            r: Rect,
+            rung: usize,
+            col: usize,
+            branch: usize,
+        }
+        let mut cells: Vec<Cell> = Vec::new();
+        let mut outs: Vec<(usize, Rect)> = Vec::new();
+        let lane_h = |rows: usize| rows as f32 * py + 20.0;
+
+        if project.ladder.rungs.is_empty() {
+            p.text(
+                Pos2::new(rect.center().x, top0 + 40.0),
+                Align2::CENTER_CENTER,
+                "Pulsa «+ Peldaño» abajo y luego arrastra un contacto aquí.",
+                FontId::proportional(14.0),
+                pal.dim,
+            );
+        }
+
+        let mut y = top0 + 6.0;
+        let mut y_end = y;
+        for (i, rung) in project.ladder.rungs.iter().enumerate() {
+            let cols = cond_cols(&rung.cond);
+            let rows = cols.as_ref().map(|c| c.iter().map(|x| x.len()).max().unwrap_or(1).max(1)).unwrap_or(1);
+            let ncols = cols.as_ref().map(|c| c.len()).unwrap_or(0);
+            let h = lane_h(rows);
+            let mid = y + 18.0 + ch / 2.0;
+            // rails + main line
+            p.text(Pos2::new(rect.left() + 6.0, y + 4.0), Align2::LEFT_TOP, format!("{}", i + 1), FontId::proportional(12.0), pal.dim);
+            let out_x = x0 + ncols as f32 * px + 20.0;
+            let right_rail = out_x + 90.0;
+            p.line_segment([Pos2::new(rail_l, y + 4.0), Pos2::new(rail_l, y + h - 4.0)], Stroke::new(2.0, pal.part));
+            p.line_segment([Pos2::new(right_rail, y + 4.0), Pos2::new(right_rail, y + h - 4.0)], Stroke::new(2.0, pal.part));
+            p.line_segment([Pos2::new(rail_l, mid), Pos2::new(x0, mid)], Stroke::new(2.0, pal.wire));
+            match &cols {
+                Some(cols) => {
+                    for (ci, col) in cols.iter().enumerate() {
+                        let cx = x0 + ci as f32 * px + cw / 2.0;
+                        let x_in = cx - px / 2.0 + 4.0;
+                        let x_out = cx + px / 2.0 - 4.0;
+                        if col.len() > 1 {
+                            let y_top = y + 18.0 + ch / 2.0;
+                            let y_bot = y + 18.0 + (col.len() - 1) as f32 * py + ch / 2.0;
+                            p.line_segment([Pos2::new(x_in, y_top), Pos2::new(x_in, y_bot)], Stroke::new(2.0, pal.wire));
+                            p.line_segment([Pos2::new(x_out, y_top), Pos2::new(x_out, y_bot)], Stroke::new(2.0, pal.wire));
+                        }
+                        for (bi, (name, nc)) in col.iter().enumerate() {
+                            let cy = y + 18.0 + bi as f32 * py + ch / 2.0;
+                            p.line_segment([Pos2::new(x_in, cy), Pos2::new(cx - 9.0, cy)], Stroke::new(2.0, pal.wire));
+                            p.line_segment([Pos2::new(cx + 9.0, cy), Pos2::new(x_out, cy)], Stroke::new(2.0, pal.wire));
+                            let sel = self.lad_sel == Some((i, ci, bi));
+                            contact_glyph(&p, Pos2::new(cx, cy), name, *nc, pal.part, pal.text, sel);
+                            cells.push(Cell { r: Rect::from_center_size(Pos2::new(cx, cy), Vec2::new(cw, ch)), rung: i, col: ci, branch: bi });
+                        }
+                        // wire on to the next column (or to the output)
+                        p.line_segment([Pos2::new(x_out, mid), Pos2::new(x_in + px, mid)], Stroke::new(2.0, pal.wire));
                     }
-                });
+                }
+                None => {
+                    let r = Rect::from_center_size(Pos2::new(x0 + 60.0, mid), Vec2::new(120.0, 26.0));
+                    p.rect_stroke(r, 3.0, Stroke::new(1.5, pal.dim), egui::StrokeKind::Middle);
+                    p.text(r.center(), Align2::CENTER_CENTER, &rung.cond, FontId::proportional(11.0), pal.dim);
+                }
+            }
+            // output coil/timer/counter
+            p.line_segment(
+                [Pos2::new(x0 + ncols as f32 * px - (px - cw) / 2.0 - 4.0 + (px - cw), mid), Pos2::new(out_x - 22.0, mid)],
+                Stroke::new(2.0, pal.wire),
+            );
+            let reach = self.draw_coil(&p, Pos2::new(out_x, mid), &rung.out, false, env);
+            p.line_segment([Pos2::new(out_x + reach, mid), Pos2::new(right_rail, mid)], Stroke::new(2.0, pal.wire));
+            let obox = Rect::from_center_size(Pos2::new(out_x, mid), Vec2::new(70.0, ch));
+            if self.sel_rung == Some(i) {
+                p.rect_stroke(obox.expand(2.0), 4.0, Stroke::new(2.0, pal.accent), egui::StrokeKind::Middle);
+            }
+            outs.push((i, obox));
+            y += h + 6.0;
+            y_end = y;
+        }
+        let _ = y_end;
+
+        // --- interaction ---
+        let ptr = resp.interact_pointer_pos().or_else(|| resp.hover_pos());
+        if resp.drag_started()
+            && let Some(pp) = ptr
+        {
+            self.lad_drag = if (na_c - pp).length() < 26.0 {
+                Some(LadDrag::New(false))
+            } else if (nc_c - pp).length() < 26.0 {
+                Some(LadDrag::New(true))
+            } else {
+                cells.iter().find(|c| c.r.contains(pp)).map(|c| LadDrag::Move(c.rung, c.col, c.branch))
+            };
+        }
+        // ghost under the pointer while dragging
+        if resp.dragged()
+            && let (Some(drag), Some(pp)) = (self.lad_drag, ptr)
+        {
+            let (nc, name) = match drag {
+                LadDrag::New(nc) => (nc, "".to_string()),
+                LadDrag::Move(r, c, b) => cond_cols(&project.ladder.rungs[r].cond)
+                    .and_then(|cols| cols.get(c).and_then(|col| col.get(b)).cloned())
+                    .map(|(n, nc)| (nc, n))
+                    .unwrap_or((false, String::new())),
+            };
+            contact_glyph(&p, pp, &name, nc, pal.accent, pal.accent, false);
+        }
+        if resp.drag_stopped()
+            && let (Some(drag), Some(pp)) = (self.lad_drag.take(), ptr)
+        {
+            self.apply_drop(&mut project.ladder, drag, pp, trash, top0, x0, px, cw, py);
+        }
+        if resp.clicked()
+            && let Some(pp) = ptr
+        {
+            if let Some(c) = cells.iter().find(|c| c.r.contains(pp)) {
+                self.lad_sel = Some((c.rung, c.col, c.branch));
+                self.sel_rung = None;
+            } else if let Some((i, _)) = outs.iter().find(|(_, r)| r.contains(pp)) {
+                self.sel_rung = Some(*i);
+                self.lad_sel = None;
+            } else {
+                self.lad_sel = None;
+                self.sel_rung = None;
+            }
+        }
+    }
+
+    /// Applies a finished drag: a new contact, a move, or a delete (dropped on the trash or off the
+    /// grid). Geometry constants match `contacts_canvas` so the drop lands where the user sees it.
+    #[allow(clippy::too_many_arguments)]
+    fn apply_drop(&mut self, l: &mut Ladder, drag: LadDrag, pp: Pos2, trash: Rect, top0: f32, x0: f32, px: f32, cw: f32, py: f32) {
+        // A contact being moved is first lifted out of its place.
+        let carried: Option<Lit> = match drag {
+            LadDrag::New(nc) => Some((if self.stage.trim().is_empty() { "x".to_string() } else { self.stage.trim().to_string() }, nc)),
+            LadDrag::Move(r, c, b) => {
+                let mut cols = cond_cols(&l.rungs[r].cond).unwrap_or_default();
+                let lit = (c < cols.len() && b < cols[c].len()).then(|| cols[c].remove(b));
+                if let Some(col) = cols.get(c)
+                    && col.is_empty()
+                {
+                    cols.remove(c);
+                }
+                l.rungs[r].cond = cols_cond(&cols);
+                lit
+            }
+        };
+        let Some(lit) = carried else { return };
+        // Dropped on the trash or above the grid: it is simply gone (for a move) or never placed.
+        if trash.contains(pp) || pp.y < top0 {
+            self.lad_sel = None;
+            return;
+        }
+        // Find the target rung and whether the drop is on a column (parallel) or between (series).
+        let lane_h = |rows: usize| rows as f32 * py + 20.0;
+        let mut y = top0 + 6.0;
+        for i in 0..l.rungs.len() {
+            let cols0 = cond_cols(&l.rungs[i].cond);
+            let rows = cols0.as_ref().map(|c| c.iter().map(|x| x.len()).max().unwrap_or(1).max(1)).unwrap_or(1);
+            let h = lane_h(rows);
+            if pp.y >= y && pp.y < y + h {
+                let Some(mut cols) = cols0 else { return };
+                let ncols = cols.len();
+                let rel = pp.x - x0;
+                let band = (rel / px).floor() as isize;
+                let placed = if ncols == 0 {
+                    cols.push(vec![lit]);
+                    (0usize, 0usize)
+                } else if band >= 0 && (band as usize) < ncols && pp.x <= x0 + band as f32 * px + cw {
+                    // On a column -> parallel branch
+                    let col = band as usize;
+                    let branch = (((pp.y - (y + 18.0)) / py).floor().max(0.0) as usize).min(cols[col].len());
+                    cols[col].insert(branch, lit);
+                    (col, branch)
+                } else {
+                    // Between columns -> new series column
+                    let at = if band < 0 { 0 } else { ((rel + px / 2.0) / px).floor().max(0.0) as usize }.min(ncols);
+                    cols.insert(at, vec![lit]);
+                    (at, 0)
+                };
+                l.rungs[i].cond = cols_cond(&cols);
+                self.lad_sel = Some((i, placed.0, placed.1));
+                self.sel_rung = None;
+                return;
+            }
+            y += h + 6.0;
+        }
+        // Below the last rung: drop ignored (for a move, the lift already removed it).
+        self.lad_sel = None;
+    }
+
+    /// The bottom bar for the contact editor: inputs, add a rung, and the properties of whatever is
+    /// selected (a contact to rename, or a rung's output).
+    fn contacts_bar(&mut self, ui: &mut egui::Ui, project: &mut Project, env: &Env) {
+        let pal = env.pal;
+        egui::Panel::bottom("lad_edit").frame(egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::same(8))).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Entradas:");
+                if ui.add(egui::TextEdit::singleline(&mut self.inputs_txt).desired_width(160.0)).changed() {
+                    let v: Vec<String> = self.inputs_txt.split_whitespace().map(|s| s.to_string()).collect();
+                    project.ladder.inputs = v.clone();
+                    self.inputs_for = v;
+                }
                 ui.separator();
-                let (sel, stage, nc) = (&mut self.sel_rung, &mut self.stage, &mut self.stage_nc);
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .max_height(220.0)
-                    .show(ui, |ui| edit_contacts(ui, &mut project.ladder, sel, stage, nc, pal));
-            },
-        );
+                if ui.button("+ Peldaño").clicked() {
+                    project.ladder.rungs.push(Rung { cond: String::new(), out: Out::Coil(String::new()) });
+                    self.lad_sel = None;
+                    self.sel_rung = Some(project.ladder.rungs.len() - 1);
+                }
+                if ui.button("Borrar peldaño").on_hover_text("Borra el peldaño seleccionado").clicked()
+                    && let Some(i) = self.sel_rung
+                    && i < project.ladder.rungs.len()
+                {
+                    project.ladder.rungs.remove(i);
+                    self.sel_rung = None;
+                    self.lad_sel = None;
+                }
+            });
+            ui.separator();
+            // Properties of the current selection.
+            if let Some((r, c, b)) = self.lad_sel {
+                let valid = cond_cols(&project.ladder.rungs.get(r).map(|x| x.cond.clone()).unwrap_or_default())
+                    .map(|cols| c < cols.len() && b < cols[c].len())
+                    .unwrap_or(false);
+                if valid {
+                    if self.stage_src != Some((r, c, b)) {
+                        let cols = cond_cols(&project.ladder.rungs[r].cond).unwrap();
+                        self.stage = cols[c][b].0.clone();
+                        self.stage_nc = cols[c][b].1;
+                        self.stage_src = Some((r, c, b));
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("Contacto (peldaño {}):", r + 1));
+                        let mut changed = ui.add(egui::TextEdit::singleline(&mut self.stage).hint_text("señal").desired_width(70.0)).changed();
+                        changed |= ui.selectable_value(&mut self.stage_nc, false, "NA").on_hover_text("Abierto").clicked();
+                        changed |= ui.selectable_value(&mut self.stage_nc, true, "NC").on_hover_text("Cerrado").clicked();
+                        if changed {
+                            let name = self.stage.trim();
+                            let mut cols = cond_cols(&project.ladder.rungs[r].cond).unwrap();
+                            cols[c][b] = (if name.is_empty() { "x".into() } else { name.to_string() }, self.stage_nc);
+                            project.ladder.rungs[r].cond = cols_cond(&cols);
+                        }
+                        if ui.button("Borrar contacto").clicked() {
+                            let mut cols = cond_cols(&project.ladder.rungs[r].cond).unwrap();
+                            cols[c].remove(b);
+                            if cols[c].is_empty() {
+                                cols.remove(c);
+                            }
+                            project.ladder.rungs[r].cond = cols_cond(&cols);
+                            self.lad_sel = None;
+                            self.stage_src = None;
+                        }
+                    });
+                } else {
+                    self.lad_sel = None;
+                }
+            } else if let Some(i) = self.sel_rung.filter(|i| *i < project.ladder.rungs.len()) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Salida del peldaño {}:", i + 1));
+                    kind_combo(ui, i, &mut project.ladder.rungs[i].out);
+                });
+            } else {
+                ui.colored_label(
+                    pal.dim,
+                    "Arrastra «NA» o «NC» a un peldaño para añadir un contacto. Toca un contacto para renombrarlo o cambiarlo; arrástralo a «borrar». Toca la bobina de la derecha para elegir la salida.",
+                );
+            }
+        });
+    }
+}
+
+/// Draws a contact symbol centred at `c`: two bars, plus a slash for a normally-closed one, with
+/// the signal name above. `sel` rings it when selected.
+fn contact_glyph(p: &egui::Painter, c: Pos2, name: &str, nc: bool, line: Color32, text: Color32, sel: bool) {
+    if sel {
+        p.rect_stroke(Rect::from_center_size(c, Vec2::new(40.0, 30.0)), 4.0, Stroke::new(2.0, text), egui::StrokeKind::Middle);
+    }
+    let s = Stroke::new(2.2, line);
+    p.line_segment([Pos2::new(c.x - 9.0, c.y - 11.0), Pos2::new(c.x - 9.0, c.y + 11.0)], s);
+    p.line_segment([Pos2::new(c.x + 9.0, c.y - 11.0), Pos2::new(c.x + 9.0, c.y + 11.0)], s);
+    if nc {
+        p.line_segment([Pos2::new(c.x - 11.0, c.y + 11.0), Pos2::new(c.x + 11.0, c.y - 11.0)], s);
+    }
+    if !name.is_empty() {
+        p.text(Pos2::new(c.x, c.y - 18.0), Align2::CENTER_CENTER, name, FontId::proportional(13.0), text);
     }
 }
 
@@ -827,119 +1134,6 @@ fn trans_geom(t: &Trans, g: &Grafcet, rect: Rect, box_w: f32) -> Option<(Pos2, P
         (Pos2::new((up_x + dn_x) / 2.0, (up_pt.y + dn_pt.y) / 2.0), 0.0)
     };
     Some((up_pt, dn_pt, bar, backward, rx))
-}
-
-fn edit_contacts(
-    ui: &mut egui::Ui,
-    l: &mut Ladder,
-    sel_rung: &mut Option<usize>,
-    stage: &mut String,
-    stage_nc: &mut bool,
-    pal: &crate::theme::Palette,
-) {
-    let mut remove = None;
-    let mut rm_contact: Option<(usize, usize, usize)> = None;
-    for (i, r) in l.rungs.iter_mut().enumerate() {
-        ui.horizontal_wrapped(|ui| {
-            let selected = *sel_rung == Some(i);
-            if ui.selectable_label(selected, format!(" {} ", i + 1)).clicked() {
-                *sel_rung = if selected { None } else { Some(i) };
-            }
-            match cond_cols(&r.cond) {
-                Some(cols) if !cols.is_empty() => {
-                    for (ci, col) in cols.iter().enumerate() {
-                        ui.group(|ui| {
-                            ui.horizontal(|ui| {
-                                for (li, (n, nc)) in col.iter().enumerate() {
-                                    if li > 0 {
-                                        ui.label("+");
-                                    }
-                                    ui.label(if *nc { format!("!{n}") } else { n.clone() });
-                                    if ui.small_button("x").clicked() {
-                                        rm_contact = Some((i, ci, li));
-                                    }
-                                }
-                            });
-                        });
-                    }
-                }
-                Some(_) => {
-                    ui.label(egui::RichText::new("(vacío)").color(pal.dim));
-                }
-                None => {
-                    ui.add(egui::TextEdit::singleline(&mut r.cond).hint_text("(m+K1)·!p").desired_width(150.0));
-                }
-            }
-            ui.separator();
-            kind_combo(ui, i, &mut r.out);
-            if ui.small_button("borrar").clicked() {
-                remove = Some(i);
-            }
-        });
-    }
-    if let Some((i, ci, li)) = rm_contact
-        && let Some(mut cols) = cond_cols(&l.rungs[i].cond)
-        && ci < cols.len()
-        && li < cols[ci].len()
-    {
-        cols[ci].remove(li);
-        if cols[ci].is_empty() {
-            cols.remove(ci);
-        }
-        l.rungs[i].cond = cols_cond(&cols);
-    }
-    if let Some(i) = remove {
-        l.rungs.remove(i);
-        *sel_rung = None;
-    }
-    ui.separator();
-    if ui.button("+ Peldaño").clicked() {
-        l.rungs.push(Rung { cond: String::new(), out: Out::Coil(String::new()) });
-        *sel_rung = Some(l.rungs.len() - 1);
-    }
-    // The staging bar: add a contact to the selected rung.
-    if let Some(i) = *sel_rung
-        && i < l.rungs.len()
-    {
-        {
-            let structured = cond_cols(&l.rungs[i].cond).is_some();
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!("Añadir a {}:", i + 1));
-                if ui.selectable_label(!*stage_nc, "NA").on_hover_text("Contacto abierto").clicked() {
-                    *stage_nc = false;
-                }
-                if ui.selectable_label(*stage_nc, "NC").on_hover_text("Contacto cerrado").clicked() {
-                    *stage_nc = true;
-                }
-                ui.add(egui::TextEdit::singleline(stage).hint_text("señal").desired_width(60.0));
-                let name = stage.trim().to_string();
-                let ok = structured && !name.is_empty();
-                if ui.add_enabled(ok, egui::Button::new("+ en serie")).clicked() {
-                    let mut cols = cond_cols(&l.rungs[i].cond).unwrap_or_default();
-                    cols.push(vec![(name.clone(), *stage_nc)]);
-                    l.rungs[i].cond = cols_cond(&cols);
-                    stage.clear();
-                }
-                if ui.add_enabled(ok, egui::Button::new("+ en paralelo")).on_hover_text("En rama con el último contacto").clicked() {
-                    let mut cols = cond_cols(&l.rungs[i].cond).unwrap_or_default();
-                    if let Some(last) = cols.last_mut() {
-                        last.push((name.clone(), *stage_nc));
-                    } else {
-                        cols.push(vec![(name.clone(), *stage_nc)]);
-                    }
-                    l.rungs[i].cond = cols_cond(&cols);
-                    stage.clear();
-                }
-                if !structured {
-                    ui.label(egui::RichText::new("(este peldaño se edita como texto)").color(pal.dim).small());
-                }
-            });
-        }
-    }
-    ui.colored_label(
-        pal.dim,
-        "Selecciona un peldaño y añade contactos: NA = abierto, NC = cerrado; «en serie» uno tras otro, «en paralelo» en rama. El nombre es la señal (m, p, K1…). La salida se elige a la derecha.",
-    );
 }
 
 fn kind_combo(ui: &mut egui::Ui, i: usize, out: &mut Out) {
