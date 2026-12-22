@@ -1,0 +1,10 @@
+profile: phone
+Physical size: 1080x2400
+Physical density: 420
+android: 14
+keyboard: com.android.inputmethod.latin/.LatinIME
+app: running
+files:
+total 16
+drwxrws--- 2 u0_a141 ext_data_rw 4096 2026-12-22 19:25 .
+drwxrws--- 3 u0_a141 ext_data_rw 4096 2026-12-22 19:25 ..
