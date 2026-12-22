@@ -91,7 +91,8 @@ impl LadderUi {
             }
             match project.ladder.mode {
                 Mode::Contacts => {
-                    egui::ScrollArea::both().show(ui, |ui| self.draw_contacts(ui, project, env));
+                    // auto_shrink off: a shrinking scroll area can loop relayout on the web.
+                    egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| self.draw_contacts(ui, project, env));
                 }
                 Mode::Grafcet => self.grafcet_editor(ui, project, env),
             }
@@ -102,7 +103,7 @@ impl LadderUi {
         let pal = env.pal;
         egui::Panel::top("lad_bar").frame(egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::symmetric(8, 4))).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                for (m, name) in [(Mode::Contacts, "Escalera"), (Mode::Grafcet, "GRAFCET")] {
+                for (m, name) in [(Mode::Contacts, "Ladder"), (Mode::Grafcet, "GRAFCET")] {
                     if ui.selectable_label(project.ladder.mode == m, name).clicked() {
                         project.ladder.mode = m;
                         self.reset();
@@ -557,7 +558,7 @@ impl LadderUi {
                     }
                 });
                 ui.separator();
-                egui::ScrollArea::vertical().max_height(190.0).show(ui, |ui| edit_contacts(ui, &mut project.ladder, pal));
+                egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(190.0).show(ui, |ui| edit_contacts(ui, &mut project.ladder, pal));
             },
         );
     }
