@@ -141,14 +141,11 @@ impl LadderUi {
         let pal = env.pal;
         let sim = self.sim.as_ref().unwrap();
         let get = |name: &str| sim.value(name);
-        let row_h = 70.0;
-        let rows = project.ladder.rungs.len().max(1);
         let width = ui.available_width().max(560.0);
-        let (resp, p) = ui.allocate_painter(Vec2::new(width, row_h * rows as f32 + 16.0), Sense::hover());
-        let rect = resp.rect;
         if project.ladder.rungs.is_empty() {
+            let (resp, p) = ui.allocate_painter(Vec2::new(width, 120.0), Sense::hover());
             p.text(
-                rect.center(),
+                resp.rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "Aún no hay peldaños. Pulsa «Editar» y «+ Peldaño», o abre un ejemplo desde «Ejemplos».",
                 FontId::proportional(14.0),
@@ -156,33 +153,46 @@ impl LadderUi {
             );
             return;
         }
+        // Each rung's contact network and the height its row needs (so parallels are not squeezed).
+        let nets: Vec<(Net, f32, f32)> = project
+            .ladder
+            .rungs
+            .iter()
+            .map(|r| {
+                let net = match logic::parse(&r.cond) {
+                    Ok(e) => build(&e, &get),
+                    Err(_) => Net::Box { label: r.cond.clone(), closed: false },
+                };
+                let (nw, nh) = size(&net);
+                (net, nw, nh)
+            })
+            .collect();
+        let row_h = |nh: f32| (nh + 34.0).max(70.0);
+        let total: f32 = nets.iter().map(|(_, _, nh)| row_h(*nh)).sum::<f32>() + 12.0;
+        let (resp, p) = ui.allocate_painter(Vec2::new(width, total), Sense::hover());
+        let rect = resp.rect;
         let left = rect.left() + 20.0;
         let right = rect.right() - 150.0;
+        let right_rail = right + 130.0;
+        let coil_x = right + 56.0;
         let rail = Stroke::new(2.0, pal.part);
-        // Power rails.
-        p.line_segment([Pos2::new(left, rect.top() + 6.0), Pos2::new(left, rect.top() + row_h * rows as f32)], rail);
-        p.line_segment([Pos2::new(right + 130.0, rect.top() + 6.0), Pos2::new(right + 130.0, rect.top() + row_h * rows as f32)], rail);
+        p.line_segment([Pos2::new(left, rect.top() + 6.0), Pos2::new(left, rect.top() + total - 6.0)], rail);
+        p.line_segment([Pos2::new(right_rail, rect.top() + 6.0), Pos2::new(right_rail, rect.top() + total - 6.0)], rail);
 
-        for (i, rung) in project.ladder.rungs.iter().enumerate() {
-            let y = rect.top() + 6.0 + row_h * i as f32 + row_h / 2.0;
-            let net = match logic::parse(&rung.cond) {
-                Ok(e) => build(&e, &get),
-                Err(_) => Net::Box { label: rung.cond.clone(), closed: false },
-            };
-            let netw = (right - left - 20.0).max(size(&net).0);
-            let band = Rect::from_min_size(Pos2::new(left, y - row_h / 2.0 + 8.0), Vec2::new(netw.min(right - left), row_h - 16.0));
-            let hot = draw_net(&p, &net, band, true, env);
-            // Wire from the net to the coil, and from the coil on to the right rail.
-            let right_rail = right + 130.0;
-            let coil_x = right + 56.0;
-            wire(&p, Pos2::new(band.right(), y), Pos2::new(coil_x - 22.0, y), hot, env);
-            let reach = self.draw_coil(&p, Pos2::new(coil_x, y), &rung.out, hot, env);
-            wire(&p, Pos2::new(coil_x + reach, y), Pos2::new(right_rail, y), hot, env);
-        }
-        // Rung numbers.
-        for i in 0..project.ladder.rungs.len() {
-            let y = rect.top() + 6.0 + row_h * i as f32 + 14.0;
-            p.text(Pos2::new(rect.left() + 2.0, y), Align2::LEFT_TOP, format!("{}", i + 1), FontId::proportional(11.0), pal.dim);
+        let mut y = rect.top() + 6.0;
+        for (i, (net, nw, nh)) in nets.iter().enumerate() {
+            let h = row_h(*nh);
+            let cy = y + h / 2.0;
+            // The contacts at their natural size, packed against the left rail.
+            let bw = nw.min(right - left - 10.0);
+            let band = Rect::from_min_size(Pos2::new(left, cy - nh / 2.0), Vec2::new(bw, *nh));
+            let hot = draw_net(&p, net, band, true, env);
+            // Wire from the contacts to the coil, and from the coil on to the right rail.
+            wire(&p, Pos2::new(band.right(), cy), Pos2::new(coil_x - 22.0, cy), hot, env);
+            let reach = self.draw_coil(&p, Pos2::new(coil_x, cy), &project.ladder.rungs[i].out, hot, env);
+            wire(&p, Pos2::new(coil_x + reach, cy), Pos2::new(right_rail, cy), hot, env);
+            p.text(Pos2::new(rect.left() + 2.0, y + 6.0), Align2::LEFT_TOP, format!("{}", i + 1), FontId::proportional(11.0), pal.dim);
+            y += h;
         }
     }
 
