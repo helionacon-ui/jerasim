@@ -7,6 +7,15 @@ use jerasim_engine::Project;
 use jerasim_engine::ladder::{Grafcet, Ladder, Mode, Out, Rung, Sim, Step, Trans};
 use jerasim_engine::logic::{self, Expr};
 
+/// What is selected in the GRAFCET editor.
+#[derive(Default, Clone, Copy, PartialEq)]
+enum GSel {
+    #[default]
+    None,
+    Step(u32),
+    Trans(usize),
+}
+
 #[derive(Default)]
 pub struct LadderUi {
     sim: Option<Sim>,
@@ -20,6 +29,9 @@ pub struct LadderUi {
     editor: bool,
     inputs_txt: String,
     inputs_for: Vec<String>,
+    /// GRAFCET editor: what is selected, and the step a new transition starts from.
+    gsel: GSel,
+    glink: Option<u32>,
 }
 
 impl LadderUi {
@@ -45,7 +57,8 @@ impl LadderUi {
         }
 
         self.top_bar(ui, project, env);
-        if self.editor {
+        // Contacts use the form editor; GRAFCET has its own graphical editor on the canvas.
+        if self.editor && project.ladder.mode == Mode::Contacts {
             self.edit_panel(ui, project, env);
         }
         self.input_bar(ui, project, env);
@@ -76,10 +89,12 @@ impl LadderUi {
                 }
                 ui.add_space(6.0);
             }
-            egui::ScrollArea::both().show(ui, |ui| match project.ladder.mode {
-                Mode::Contacts => self.draw_contacts(ui, project, env),
-                Mode::Grafcet => self.draw_grafcet(ui, project, env),
-            });
+            match project.ladder.mode {
+                Mode::Contacts => {
+                    egui::ScrollArea::both().show(ui, |ui| self.draw_contacts(ui, project, env));
+                }
+                Mode::Grafcet => self.grafcet_editor(ui, project, env),
+            }
         });
     }
 
@@ -269,102 +284,261 @@ impl LadderUi {
 
     // ---- GRAFCET ----
 
-    fn draw_grafcet(&mut self, ui: &mut egui::Ui, project: &Project, env: &Env) {
+    /// Interactive GRAFCET editor: tap the canvas to add steps, drag them, join two with a
+    /// transition, and edit the selection. It also shows the live run (active steps light up).
+    fn grafcet_editor(&mut self, ui: &mut egui::Ui, project: &mut Project, env: &Env) {
         let pal = env.pal;
-        let sim = self.sim.as_ref().unwrap();
-        let g = &project.ladder.grafcet;
+        let box_w = 46.0;
+        let editing = self.editor;
+
+        // Snapshot the run state (by step id, so it stays valid while steps are edited).
+        let active: std::collections::HashMap<u32, bool> = {
+            let sim = self.sim.as_ref();
+            let g = &project.ladder.grafcet;
+            g.steps.iter().enumerate().map(|(i, s)| (s.id, sim.map(|m| m.active(i)).unwrap_or(false))).collect()
+        };
+        let act = |id: u32| active.get(&id).copied().unwrap_or(false);
+        let fireable: Vec<bool> = {
+            let sim = self.sim.as_ref();
+            let g = &project.ladder.grafcet;
+            let get = |name: &str| -> bool {
+                if let Some(id) = name.strip_prefix('X').and_then(|r| r.parse::<u32>().ok()) {
+                    act(id)
+                } else {
+                    sim.map(|m| m.value(name)).unwrap_or(false)
+                }
+            };
+            g.trans
+                .iter()
+                .map(|t| {
+                    let up_ok = !t.up.is_empty() && t.up.iter().all(|u| act(*u));
+                    let recept = t.cond.trim().is_empty() || logic::parse(&t.cond).map(|e| e.eval(&get)).unwrap_or(false);
+                    up_ok && recept
+                })
+                .collect()
+        };
+
+        if editing {
+            self.grafcet_toolbar(ui, project, env);
+        }
+
+        let g = &mut project.ladder.grafcet;
+        let avail = ui.available_size();
+        let (resp, p) = ui.allocate_painter(Vec2::new(avail.x.max(400.0), avail.y.max(260.0)), Sense::click_and_drag());
+        let rect = resp.rect;
+        let scr = |pos: [f32; 2]| Pos2::new(rect.left() + pos[0], rect.top() + pos[1]);
+
         if g.steps.is_empty() {
-            let (resp, p) = ui.allocate_painter(egui::Vec2::new(560.0, 120.0), egui::Sense::hover());
-            p.text(
-                resp.rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "Aún no hay etapas. Pulsa «Editar» y «+ Etapa», o abre un ejemplo desde «Ejemplos».",
-                FontId::proportional(14.0),
-                pal.dim,
-            );
+            let msg = if editing {
+                "Pulsa «+ Etapa» para crear la primera (márcala «inicial»)."
+            } else {
+                "Aún no hay etapas. Pulsa «Editar» y «+ Etapa», o abre un ejemplo desde «Ejemplos»."
+            };
+            p.text(rect.center(), Align2::CENTER_CENTER, msg, FontId::proportional(14.0), pal.dim);
             return;
         }
-        let n = g.steps.len().max(1);
-        let box_w = 46.0;
-        let gap = 116.0;
-        // A fixed canvas width (content-derived), never the viewport's, to avoid a scroll-area loop.
-        let width = 560.0;
-        let col_x = width * 0.32;
-        let height = 80.0 + gap * n as f32;
-        let (resp, p) = ui.allocate_painter(Vec2::new(width, height), Sense::hover());
-        let rect = resp.rect;
-        let y_of = |i: usize| rect.top() + 60.0 + gap * i as f32;
-        let x = rect.left() + col_x;
-        let idx = |id: u32| g.steps.iter().position(|s| s.id == id);
 
-        // Links first (under the boxes).
-        let get = |name: &str| -> bool {
-            if let Some(id) = name.strip_prefix('X').and_then(|r| r.parse::<u32>().ok()) {
-                idx(id).map(|i| sim.active(i)).unwrap_or(false)
-            } else {
-                sim.value(name)
+        // Interaction: drag to move, click to select or to finish a transition.
+        let mut clicked_item = false;
+        if editing {
+            let ids: Vec<u32> = g.steps.iter().map(|s| s.id).collect();
+            for id in ids {
+                let i = g.steps.iter().position(|s| s.id == id).unwrap();
+                let r = Rect::from_center_size(scr(g.steps[i].pos), Vec2::splat(box_w));
+                let ri = ui.interact(r, ui.scope_id().with(("gstep", id)), Sense::click_and_drag());
+                if ri.dragged() {
+                    let d = ri.drag_delta();
+                    g.steps[i].pos[0] = (g.steps[i].pos[0] + d.x).max(6.0);
+                    g.steps[i].pos[1] = (g.steps[i].pos[1] + d.y).max(6.0);
+                    clicked_item = true;
+                }
+                if ri.clicked() {
+                    clicked_item = true;
+                    match self.glink.take() {
+                        Some(from) if from != id => {
+                            g.trans.push(Trans { up: vec![from], down: vec![id], cond: String::new(), delay: 0 });
+                            self.gsel = GSel::Trans(g.trans.len() - 1);
+                        }
+                        _ => self.gsel = GSel::Step(id),
+                    }
+                }
             }
-        };
-        for t in &g.trans {
-            let ups: Vec<usize> = t.up.iter().filter_map(|u| idx(*u)).collect();
-            let downs: Vec<usize> = t.down.iter().filter_map(|d| idx(*d)).collect();
-            if ups.is_empty() || downs.is_empty() {
-                continue;
+            // Transition bars (select).
+            for j in 0..g.trans.len() {
+                if let Some((_, _, bar, _, _)) = trans_geom(&g.trans[j], g, rect, box_w) {
+                    let r = Rect::from_center_size(bar, Vec2::new(44.0, 24.0));
+                    if ui.interact(r, ui.scope_id().with(("gtr", j)), Sense::click()).clicked() {
+                        self.gsel = GSel::Trans(j);
+                        clicked_item = true;
+                    }
+                }
             }
-            let enabled = t.up.iter().all(|u| idx(*u).map(|i| sim.active(i)).unwrap_or(false));
-            let recept_ok = t.cond.trim().is_empty() || logic::parse(&t.cond).map(|e| e.eval(&get)).unwrap_or(false);
-            let col = if enabled && recept_ok { pal.wire_on } else { pal.part };
-            let top = ups.iter().map(|&i| y_of(i)).fold(f32::MIN, f32::max) + box_w / 2.0;
-            let bot = downs.iter().map(|&i| y_of(i)).fold(f32::MAX, f32::min) - box_w / 2.0;
-            let loops_back = downs.iter().any(|&d| ups.iter().any(|&u| d <= u));
-            if loops_back {
-                // A return path on the right: from the bottom of the lowest upstream step up to
-                // the top of the highest downstream step, with the transition bar on the way.
-                let rx = x + 112.0;
-                let start_y = y_of(*ups.iter().max().unwrap()) + box_w / 2.0;
-                let end_y = y_of(*downs.iter().min().unwrap()) - box_w / 2.0;
-                let s = Stroke::new(2.0, col);
-                p.line_segment([Pos2::new(x, start_y), Pos2::new(rx, start_y)], s);
-                p.line_segment([Pos2::new(rx, start_y), Pos2::new(rx, end_y)], s);
-                p.line_segment([Pos2::new(rx, end_y), Pos2::new(x, end_y)], s);
-                let mid = (start_y + end_y) / 2.0;
-                p.line_segment([Pos2::new(rx - 9.0, mid), Pos2::new(rx + 9.0, mid)], Stroke::new(3.0, col));
-                p.text(Pos2::new(rx + 13.0, mid), Align2::LEFT_CENTER, recept_text(t), FontId::proportional(13.0), pal.text);
-                continue;
+            if resp.clicked() && !clicked_item {
+                self.gsel = GSel::None;
+                self.glink = None;
             }
-            let mid = (top + bot) / 2.0;
-            for &u in &ups {
-                p.line_segment([Pos2::new(x, y_of(u) + box_w / 2.0), Pos2::new(x, mid)], Stroke::new(2.0, col));
-            }
-            for &d in &downs {
-                p.line_segment([Pos2::new(x, mid), Pos2::new(x, y_of(d) - box_w / 2.0)], Stroke::new(2.0, col));
-            }
-            // The transition bar.
-            p.line_segment([Pos2::new(x - 14.0, mid), Pos2::new(x + 14.0, mid)], Stroke::new(3.0, col));
-            p.text(Pos2::new(x + 22.0, mid), Align2::LEFT_CENTER, recept_text(t), FontId::proportional(13.0), pal.text);
         }
 
-        // Steps.
-        for (i, st) in g.steps.iter().enumerate() {
-            let c = Pos2::new(x, y_of(i));
+        // Draw transitions.
+        for (j, t) in g.trans.iter().enumerate() {
+            let Some((up_pt, dn_pt, bar, backward, rx)) = trans_geom(t, g, rect, box_w) else { continue };
+            let sel = self.gsel == GSel::Trans(j);
+            let col = if sel {
+                pal.accent
+            } else if fireable.get(j).copied().unwrap_or(false) {
+                pal.wire_on
+            } else {
+                pal.part
+            };
+            let s = Stroke::new(if sel { 3.0 } else { 2.0 }, col);
+            if backward {
+                // A loop: route it on the right so it does not cross the chain.
+                p.line_segment([up_pt, Pos2::new(rx, up_pt.y)], s);
+                p.line_segment([Pos2::new(rx, up_pt.y), Pos2::new(rx, dn_pt.y)], s);
+                p.line_segment([Pos2::new(rx, dn_pt.y), dn_pt], s);
+                p.line_segment([Pos2::new(bar.x - 9.0, bar.y), Pos2::new(bar.x + 9.0, bar.y)], Stroke::new(s.width + 1.0, col));
+            } else {
+                for u in &t.up {
+                    if let Some(st) = g.steps.iter().find(|x| x.id == *u) {
+                        let q = scr(st.pos);
+                        p.line_segment([Pos2::new(q.x, q.y + box_w / 2.0), bar], s);
+                    }
+                }
+                for d in &t.down {
+                    if let Some(st) = g.steps.iter().find(|x| x.id == *d) {
+                        let q = scr(st.pos);
+                        p.line_segment([bar, Pos2::new(q.x, q.y - box_w / 2.0)], s);
+                    }
+                }
+                p.line_segment([Pos2::new(bar.x - 13.0, bar.y), Pos2::new(bar.x + 13.0, bar.y)], Stroke::new(s.width + 1.0, col));
+            }
+            p.text(Pos2::new(bar.x + 16.0, bar.y), Align2::LEFT_CENTER, recept_text(t), FontId::proportional(13.0), pal.text);
+        }
+
+        // Draw steps.
+        for st in &g.steps {
+            let c = scr(st.pos);
             let r = Rect::from_center_size(c, Vec2::splat(box_w));
-            let on = sim.active(i);
+            let on = act(st.id);
+            let sel = self.gsel == GSel::Step(st.id);
             p.rect_filled(r, 3.0, if on { pal.wire_on.gamma_multiply(0.30) } else { pal.panel });
-            p.rect_stroke(r, 3.0, Stroke::new(2.0, if on { pal.wire_on } else { pal.part }), egui::StrokeKind::Middle);
+            let outline = if sel {
+                pal.accent
+            } else if on {
+                pal.wire_on
+            } else {
+                pal.part
+            };
+            p.rect_stroke(r, 3.0, Stroke::new(if sel { 3.0 } else { 2.0 }, outline), egui::StrokeKind::Middle);
             if st.initial {
-                p.rect_stroke(r.expand(4.0), 4.0, Stroke::new(1.5, if on { pal.wire_on } else { pal.part }), egui::StrokeKind::Middle);
+                p.rect_stroke(r.expand(4.0), 4.0, Stroke::new(1.5, outline), egui::StrokeKind::Middle);
             }
             p.text(c, Align2::CENTER_CENTER, format!("{}", st.id), FontId::proportional(18.0), pal.text);
-            // Actions box to the right.
             if !st.actions.is_empty() {
-                let ax = x + box_w / 2.0 + 10.0;
-                let aw = 34.0 + 16.0 * st.actions.len() as f32;
+                let ax = c.x + box_w / 2.0 + 10.0;
+                let aw = 30.0 + 16.0 * st.actions.len() as f32;
                 let ar = Rect::from_min_size(Pos2::new(ax, c.y - 14.0), Vec2::new(aw, 28.0));
-                p.line_segment([Pos2::new(x + box_w / 2.0, c.y), Pos2::new(ax, c.y)], Stroke::new(2.0, pal.part));
+                p.line_segment([Pos2::new(c.x + box_w / 2.0, c.y), Pos2::new(ax, c.y)], Stroke::new(2.0, pal.part));
                 p.rect_stroke(ar, 3.0, Stroke::new(1.5, if on { pal.wire_on } else { pal.part }), egui::StrokeKind::Middle);
                 p.text(ar.center(), Align2::CENTER_CENTER, st.actions.join(" "), FontId::proportional(13.0), if on { pal.wire_on } else { pal.text });
             }
         }
+
+        // The pending transition hint.
+        if let Some(from) = self.glink {
+            p.text(
+                Pos2::new(rect.left() + 10.0, rect.bottom() - 14.0),
+                Align2::LEFT_CENTER,
+                format!("Enlazando desde la etapa {from}: toca la etapa de destino."),
+                FontId::proportional(13.0),
+                pal.accent,
+            );
+        }
+    }
+
+    /// The GRAFCET editor's toolbar: add, connect, delete and edit the selection.
+    fn grafcet_toolbar(&mut self, ui: &mut egui::Ui, project: &mut Project, env: &Env) {
+        let pal = env.pal;
+        egui::Panel::top("gc_tools").frame(egui::Frame::new().fill(pal.chrome).inner_margin(egui::Margin::symmetric(8, 6))).show(ui, |ui| {
+            let g = &mut project.ladder.grafcet;
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(g.steps.len() < 10, egui::Button::new("+ Etapa")).clicked() {
+                    let id = (0..10).find(|k| !g.steps.iter().any(|s| s.id == *k)).unwrap_or(0);
+                    let k = g.steps.len();
+                    let pos = [110.0 + 40.0 * (k % 4) as f32, 50.0 + 72.0 * (k % 6) as f32];
+                    g.steps.push(Step { id, initial: g.steps.is_empty(), actions: Vec::new(), pos });
+                    self.gsel = GSel::Step(id);
+                }
+                let linking = self.glink.is_some();
+                let can_link = matches!(self.gsel, GSel::Step(_));
+                if ui.add_enabled(can_link || linking, egui::Button::new(if linking { "Cancelar enlace" } else { "Transición…" })).clicked() {
+                    self.glink = if linking {
+                        None
+                    } else if let GSel::Step(id) = self.gsel {
+                        Some(id)
+                    } else {
+                        None
+                    };
+                }
+                if ui.add_enabled(self.gsel != GSel::None, egui::Button::new("Borrar")).clicked() {
+                    match self.gsel {
+                        GSel::Step(id) => {
+                            g.steps.retain(|s| s.id != id);
+                            g.trans.retain(|t| !t.up.contains(&id) && !t.down.contains(&id));
+                        }
+                        GSel::Trans(j) if j < g.trans.len() => {
+                            g.trans.remove(j);
+                        }
+                        _ => {}
+                    }
+                    self.gsel = GSel::None;
+                    self.glink = None;
+                }
+                ui.separator();
+                ui.label("Entradas:");
+                if ui.add(egui::TextEdit::singleline(&mut self.inputs_txt).desired_width(150.0)).changed() {
+                    let v: Vec<String> = self.inputs_txt.split_whitespace().map(|s| s.to_string()).collect();
+                    project.ladder.inputs = v.clone();
+                    self.inputs_for = v;
+                }
+            });
+            // Properties of the selection.
+            let g = &mut project.ladder.grafcet;
+            match self.gsel {
+                GSel::Step(id) => {
+                    if let Some(s) = g.steps.iter_mut().find(|s| s.id == id) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(format!("Etapa {id}:"));
+                            ui.checkbox(&mut s.initial, "inicial");
+                            ui.label("acciones");
+                            let mut acts = s.actions.join(" ");
+                            if ui.add(egui::TextEdit::singleline(&mut acts).hint_text("M A+").desired_width(150.0)).changed() {
+                                s.actions = acts.split_whitespace().map(|x| x.to_string()).collect();
+                            }
+                        });
+                    }
+                }
+                GSel::Trans(j) if j < g.trans.len() => {
+                    let t = &mut g.trans[j];
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Receptividad:");
+                        ui.add(egui::TextEdit::singleline(&mut t.cond).hint_text("m · X1").desired_width(150.0));
+                        ui.label("t");
+                        let mut secs = t.delay as f32 / 1000.0;
+                        if ui.add(egui::DragValue::new(&mut secs).speed(0.1).range(0.0..=600.0).suffix(" s")).changed() {
+                            t.delay = (secs * 1000.0) as u32;
+                        }
+                    });
+                }
+                _ => {
+                    ui.label(
+                        egui::RichText::new("Toca una etapa para seleccionarla y arrástrala para moverla. «Transición…» y luego otra etapa las une.")
+                            .color(pal.dim)
+                            .small(),
+                    );
+                }
+            }
+        });
     }
 
     // ---- The simple editor ----
@@ -383,10 +557,7 @@ impl LadderUi {
                     }
                 });
                 ui.separator();
-                egui::ScrollArea::vertical().max_height(190.0).show(ui, |ui| match project.ladder.mode {
-                    Mode::Contacts => edit_contacts(ui, &mut project.ladder, pal),
-                    Mode::Grafcet => edit_grafcet(ui, &mut project.ladder, pal),
-                });
+                egui::ScrollArea::vertical().max_height(190.0).show(ui, |ui| edit_contacts(ui, &mut project.ladder, pal));
             },
         );
     }
@@ -547,6 +718,31 @@ fn recept_text(t: &Trans) -> String {
     if s.is_empty() { "=1".into() } else { s }
 }
 
+/// Screen geometry of a transition: representative upstream point (bottom of the lowest up step),
+/// downstream point (top of the highest down step), the bar centre, whether it runs upward (a
+/// loop, routed on the right), and that right-side x. None if a step is missing.
+fn trans_geom(t: &Trans, g: &Grafcet, rect: Rect, box_w: f32) -> Option<(Pos2, Pos2, Pos2, bool, f32)> {
+    let scr = |pos: [f32; 2]| Pos2::new(rect.left() + pos[0], rect.top() + pos[1]);
+    let ups: Vec<Pos2> = t.up.iter().filter_map(|u| g.steps.iter().find(|s| s.id == *u)).map(|s| scr(s.pos)).collect();
+    let downs: Vec<Pos2> = t.down.iter().filter_map(|d| g.steps.iter().find(|s| s.id == *d)).map(|s| scr(s.pos)).collect();
+    if ups.is_empty() || downs.is_empty() {
+        return None;
+    }
+    let up_x = ups.iter().map(|q| q.x).sum::<f32>() / ups.len() as f32;
+    let dn_x = downs.iter().map(|q| q.x).sum::<f32>() / downs.len() as f32;
+    let up_pt = Pos2::new(up_x, ups.iter().map(|q| q.y).fold(f32::MIN, f32::max) + box_w / 2.0);
+    let dn_pt = Pos2::new(dn_x, downs.iter().map(|q| q.y).fold(f32::MAX, f32::min) - box_w / 2.0);
+    let backward = dn_pt.y <= up_pt.y;
+    let (bar, rx) = if backward {
+        // Clear of the step boxes and their action boxes to the right.
+        let rx = up_x.max(dn_x) + 128.0;
+        (Pos2::new(rx, (up_pt.y + dn_pt.y) / 2.0), rx)
+    } else {
+        (Pos2::new((up_x + dn_x) / 2.0, (up_pt.y + dn_pt.y) / 2.0), 0.0)
+    };
+    Some((up_pt, dn_pt, bar, backward, rx))
+}
+
 fn edit_contacts(ui: &mut egui::Ui, l: &mut Ladder, pal: &crate::theme::Palette) {
     let mut remove = None;
     for (i, r) in l.rungs.iter_mut().enumerate() {
@@ -617,69 +813,5 @@ fn kind_combo(ui: &mut egui::Ui, i: usize, out: &mut Out) {
             ui.label("reset");
             ui.add(egui::TextEdit::singleline(reset).hint_text("r").desired_width(40.0));
         }
-    }
-}
-
-fn edit_grafcet(ui: &mut egui::Ui, l: &mut Ladder, pal: &crate::theme::Palette) {
-    let g: &mut Grafcet = &mut l.grafcet;
-    ui.label(egui::RichText::new("Etapas").strong());
-    let mut rm_step = None;
-    for (i, s) in g.steps.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            ui.label("Nº");
-            ui.add(egui::DragValue::new(&mut s.id).range(0..=9));
-            ui.checkbox(&mut s.initial, "inicial");
-            ui.label("acciones");
-            let mut acts = s.actions.join(" ");
-            if ui.add(egui::TextEdit::singleline(&mut acts).hint_text("M A+").desired_width(120.0)).changed() {
-                s.actions = acts.split_whitespace().map(|x| x.to_string()).collect();
-            }
-            if ui.small_button("✕").clicked() {
-                rm_step = Some(i);
-            }
-        });
-    }
-    if let Some(i) = rm_step {
-        g.steps.remove(i);
-    }
-    if ui.button("+ Etapa").clicked() {
-        let id = (0..).find(|k| !g.steps.iter().any(|s| s.id == *k)).unwrap_or(0);
-        let y = 60.0 + 116.0 * g.steps.len() as f32;
-        g.steps.push(Step { id, initial: g.steps.is_empty(), actions: Vec::new(), pos: [160.0, y] });
-    }
-    ui.separator();
-    ui.label(egui::RichText::new("Transiciones").strong());
-    let mut rm_tr = None;
-    for (i, t) in g.trans.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            ui.label("de");
-            ids_edit(ui, ("up", i), &mut t.up);
-            ui.label("a");
-            ids_edit(ui, ("dn", i), &mut t.down);
-            ui.label("si");
-            ui.add(egui::TextEdit::singleline(&mut t.cond).hint_text("m").desired_width(90.0));
-            let mut secs = t.delay as f32 / 1000.0;
-            ui.label("t");
-            if ui.add(egui::DragValue::new(&mut secs).speed(0.1).range(0.0..=600.0).suffix(" s")).changed() {
-                t.delay = (secs * 1000.0) as u32;
-            }
-            if ui.small_button("✕").clicked() {
-                rm_tr = Some(i);
-            }
-        });
-    }
-    if let Some(i) = rm_tr {
-        g.trans.remove(i);
-    }
-    if ui.button("+ Transición").clicked() {
-        g.trans.push(Trans { up: Vec::new(), down: Vec::new(), cond: String::new(), delay: 0 });
-    }
-    ui.colored_label(pal.dim, "Receptividad: entradas y Xn (etapa n activa). «t» añade la temporización desde que la etapa se activa.");
-}
-
-fn ids_edit(ui: &mut egui::Ui, id: (&str, usize), ids: &mut Vec<u32>) {
-    let mut txt = ids.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(",");
-    if ui.add(egui::TextEdit::singleline(&mut txt).id_salt(id).desired_width(50.0)).changed() {
-        *ids = txt.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect();
     }
 }
