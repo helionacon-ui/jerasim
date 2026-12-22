@@ -44,6 +44,8 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_STRIP: "false"
         run: trunk build --release --public-url /jerasim/
+      - name: Incluir el manual en la web
+        run: cp "docs/manual/JeraSim - Manual de uso.pdf" apps/jerasim/dist/manual.pdf
       - uses: actions/upload-pages-artifact@v3
         with:
           path: apps/jerasim/dist

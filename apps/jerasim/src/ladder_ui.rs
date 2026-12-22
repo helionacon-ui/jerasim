@@ -2,7 +2,7 @@
 //! GRAFCET. The user toggles the inputs and watches the contacts, coils and steps light up.
 
 use crate::Env;
-use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use jerasim_engine::Project;
 use jerasim_engine::ladder::{Grafcet, Ladder, Mode, Out, Rung, Sim, Step, Trans};
 use jerasim_engine::logic::{self, Expr};
@@ -162,10 +162,12 @@ impl LadderUi {
             let netw = (right - left - 20.0).max(size(&net).0);
             let band = Rect::from_min_size(Pos2::new(left, y - row_h / 2.0 + 8.0), Vec2::new(netw.min(right - left), row_h - 16.0));
             let hot = draw_net(&p, &net, band, true, env);
-            // Wire from the net to the coil.
-            let coil_x = right + 70.0;
-            wire(&p, Pos2::new(band.right(), y), Pos2::new(coil_x - 26.0, y), hot, env);
-            self.draw_coil(&p, Pos2::new(coil_x, y), &rung.out, hot, env);
+            // Wire from the net to the coil, and from the coil on to the right rail.
+            let right_rail = right + 130.0;
+            let coil_x = right + 56.0;
+            wire(&p, Pos2::new(band.right(), y), Pos2::new(coil_x - 22.0, y), hot, env);
+            let reach = self.draw_coil(&p, Pos2::new(coil_x, y), &rung.out, hot, env);
+            wire(&p, Pos2::new(coil_x + reach, y), Pos2::new(right_rail, y), hot, env);
         }
         // Rung numbers.
         for i in 0..project.ladder.rungs.len() {
@@ -174,7 +176,9 @@ impl LadderUi {
         }
     }
 
-    fn draw_coil(&self, p: &egui::Painter, c: Pos2, out: &Out, hot: bool, env: &Env) {
+    /// Draws the coil/timer/counter centred at `c`; returns how far right of `c` it reaches, so
+    /// the caller can run the wire on to the right rail.
+    fn draw_coil(&self, p: &egui::Painter, c: Pos2, out: &Out, hot: bool, env: &Env) -> f32 {
         let pal = env.pal;
         let sim = self.sim.as_ref().unwrap();
         let col = if hot { pal.wire_on } else { pal.part };
@@ -183,45 +187,61 @@ impl LadderUi {
         let label_col = if lit { pal.wire_on } else { pal.text };
         match out {
             Out::Coil(_) | Out::Set(_) | Out::Reset(_) => {
-                // Two arcs: ( ).
-                let r = 13.0;
-                p.circle_stroke(Pos2::new(c.x - 2.0, c.y), r, Stroke::new(2.0, col));
-                // Hide the inner side so it reads as ( ) — draw a canvas-coloured bar.
-                p.line_segment([Pos2::new(c.x - 2.0, c.y - r), Pos2::new(c.x - 2.0, c.y + r)], Stroke::new(5.0, pal.canvas));
+                let r = 12.0;
+                let g = 7.0;
+                let s = Stroke::new(2.2, col);
+                // A short wire through the coil.
+                wire(p, Pos2::new(c.x - g - 6.0, c.y), Pos2::new(c.x + g + 6.0, c.y), hot, env);
+                // The two parentheses ( ).
+                p.add(egui::epaint::QuadraticBezierShape::from_points_stroke(
+                    [Pos2::new(c.x - g, c.y - r), Pos2::new(c.x - g - 7.0, c.y), Pos2::new(c.x - g, c.y + r)],
+                    false,
+                    Color32::TRANSPARENT,
+                    s,
+                ));
+                p.add(egui::epaint::QuadraticBezierShape::from_points_stroke(
+                    [Pos2::new(c.x + g, c.y - r), Pos2::new(c.x + g + 7.0, c.y), Pos2::new(c.x + g, c.y + r)],
+                    false,
+                    Color32::TRANSPARENT,
+                    s,
+                ));
                 let tag = match out {
                     Out::Set(_) => "S",
                     Out::Reset(_) => "R",
                     _ => "",
                 };
                 if !tag.is_empty() {
-                    p.text(Pos2::new(c.x - 2.0, c.y), Align2::CENTER_CENTER, tag, FontId::proportional(11.0), col);
+                    p.text(Pos2::new(c.x, c.y), Align2::CENTER_CENTER, tag, FontId::proportional(11.0), col);
                 }
-                p.text(Pos2::new(c.x - 2.0, c.y - 20.0), Align2::CENTER_CENTER, name, FontId::proportional(13.0), label_col);
+                p.text(Pos2::new(c.x, c.y - r - 7.0), Align2::CENTER_CENTER, name, FontId::proportional(13.0), label_col);
+                g + 8.0
             }
             Out::TimerOn { name, ms } | Out::TimerOff { name, ms } => {
-                let r = Rect::from_center_size(Pos2::new(c.x, c.y), Vec2::new(70.0, 30.0));
-                p.rect_stroke(r, 4.0, Stroke::new(2.0, col), egui::StrokeKind::Middle);
+                let w = 102.0;
+                let r = Rect::from_center_size(Pos2::new(c.x, c.y), Vec2::new(w, 30.0));
                 let el = sim.timer(name);
                 let frac = (el as f32 / (*ms).max(1) as f32).clamp(0.0, 1.0);
-                p.rect_filled(Rect::from_min_size(r.min, Vec2::new(70.0 * frac, 30.0)), 4.0, pal.wire_on.gamma_multiply(0.25));
+                p.rect_filled(Rect::from_min_size(r.min, Vec2::new(w * frac, 30.0)), 4.0, pal.wire_on.gamma_multiply(0.25));
+                p.rect_stroke(r, 4.0, Stroke::new(2.0, col), egui::StrokeKind::Middle);
                 p.text(
                     r.center(),
                     Align2::CENTER_CENTER,
                     format!("{} {:.1}/{:.1}s", out.tag(), el as f32 / 1000.0, *ms as f32 / 1000.0),
-                    FontId::proportional(11.0),
+                    FontId::proportional(10.5),
                     pal.text,
                 );
-                p.text(Pos2::new(c.x, c.y - 24.0), Align2::CENTER_CENTER, name, FontId::proportional(13.0), label_col);
+                p.text(Pos2::new(c.x, c.y - 25.0), Align2::CENTER_CENTER, name, FontId::proportional(13.0), label_col);
+                w / 2.0
             }
             Out::Counter { name, preset, .. } => {
-                let r = Rect::from_center_size(Pos2::new(c.x, c.y), Vec2::new(70.0, 30.0));
+                let w = 84.0;
+                let r = Rect::from_center_size(Pos2::new(c.x, c.y), Vec2::new(w, 30.0));
                 p.rect_stroke(r, 4.0, Stroke::new(2.0, col), egui::StrokeKind::Middle);
                 p.text(r.center(), Align2::CENTER_CENTER, format!("CTU {}/{}", sim.count(name), preset), FontId::proportional(11.0), pal.text);
-                p.text(Pos2::new(c.x, c.y - 24.0), Align2::CENTER_CENTER, name, FontId::proportional(13.0), label_col);
+                p.text(Pos2::new(c.x, c.y - 25.0), Align2::CENTER_CENTER, name, FontId::proportional(13.0), label_col);
+                w / 2.0
             }
         }
-        // The driven signal as a little lamp.
-        p.circle_filled(Pos2::new(c.x + 48.0, c.y), 5.0, if lit { pal.wire_on } else { pal.grid });
     }
 
     // ---- GRAFCET ----
@@ -262,19 +282,18 @@ impl LadderUi {
             let bot = downs.iter().map(|&i| y_of(i)).fold(f32::MAX, f32::min) - box_w / 2.0;
             let loops_back = downs.iter().any(|&d| ups.iter().any(|&u| d <= u));
             if loops_back {
-                // Route on the right side.
-                let rx = x + 120.0;
-                let uy = ups.iter().map(|&i| y_of(i)).fold(f32::MIN, f32::max) + box_w / 2.0;
-                let dy = downs.iter().map(|&i| y_of(i)).fold(f32::MAX, f32::min) - box_w / 2.0;
+                // A return path on the right: from the bottom of the lowest upstream step up to
+                // the top of the highest downstream step, with the transition bar on the way.
+                let rx = x + 112.0;
+                let start_y = y_of(*ups.iter().max().unwrap()) + box_w / 2.0;
+                let end_y = y_of(*downs.iter().min().unwrap()) - box_w / 2.0;
                 let s = Stroke::new(2.0, col);
-                p.line_segment([Pos2::new(x, uy), Pos2::new(rx, uy)], s);
-                p.line_segment([Pos2::new(rx, uy), Pos2::new(rx, dy)], s);
-                p.line_segment([Pos2::new(rx, dy), Pos2::new(x, dy)], s);
-                p.line_segment(
-                    [Pos2::new(x - 14.0, (uy + dy) / 2.0), Pos2::new(rx + 14.0, (uy + dy) / 2.0)].map(|q| Pos2::new(q.x.min(rx), q.y)),
-                    Stroke::new(3.0, col),
-                );
-                p.text(Pos2::new(rx + 8.0, (uy + dy) / 2.0), Align2::LEFT_CENTER, recept_text(t), FontId::proportional(12.0), pal.text);
+                p.line_segment([Pos2::new(x, start_y), Pos2::new(rx, start_y)], s);
+                p.line_segment([Pos2::new(rx, start_y), Pos2::new(rx, end_y)], s);
+                p.line_segment([Pos2::new(rx, end_y), Pos2::new(x, end_y)], s);
+                let mid = (start_y + end_y) / 2.0;
+                p.line_segment([Pos2::new(rx - 9.0, mid), Pos2::new(rx + 9.0, mid)], Stroke::new(3.0, col));
+                p.text(Pos2::new(rx + 13.0, mid), Align2::LEFT_CENTER, recept_text(t), FontId::proportional(13.0), pal.text);
                 continue;
             }
             let mid = (top + bot) / 2.0;

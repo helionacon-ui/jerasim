@@ -998,6 +998,13 @@ impl App {
                 centre(egui::Window::new("Ayuda")).open(&mut open).show(ctx, |ui| {
                     ui.set_width(ui.available_width().min(460.0));
                     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                        if ui.button("Descargar el manual (PDF)").clicked() {
+                            let url = format!("{}manual.pdf", jerasim_engine::WEB_APP);
+                            if !self.platform.open_url(&url) {
+                                ctx.open_url(egui::OpenUrl::new_tab(&url));
+                            }
+                        }
+                        ui.add_space(8.0);
                         for (title, text) in HELP {
                             ui.label(RichText::new(*title).strong());
                             ui.label(*text);
