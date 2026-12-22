@@ -145,6 +145,35 @@ pub const EXERCISES: &[Exercise] = &[
         ],
     },
     Exercise {
+        name: "Regulador con Zener",
+        subject: "Fundamentos de electrónica industrial",
+        kind: ExKind::Analog,
+        statement: "Un diodo Zener estabiliza la tensión en la carga R2. Calcula la tensión de salida y la corriente por R1. El Zener de la app no cae su tensión nominal exacta, así que se da por buena con un margen.",
+        example: "Regulador con Zener",
+        vary: &[("V1", &["9", "12", "15", "18"]), ("R1", &["220", "330", "470", "680"]), ("R2", R)],
+        questions: &[
+            Question { text: "Tensión de salida", unit: "V", ask: Ask::Op("V(sal)", 1.0), tolerance: 0.06 },
+            Question { text: "Corriente por R1", unit: "A", ask: Ask::Op("I(R1)", 1.0), tolerance: 0.06 },
+        ],
+    },
+    Exercise {
+        name: "Punto de trabajo del emisor común",
+        subject: "Electrónica analógica",
+        kind: ExKind::Analog,
+        statement: "Halla el punto de trabajo del amplificador en emisor común: la tensión del colector (la salida) y la corriente de colector (por R3). En continua, los condensadores de acoplo no cuentan.",
+        example: "Amplificador en emisor común",
+        vary: &[
+            ("R1", &["33k", "47k", "68k", "100k"]),
+            ("R2", &["6.8k", "10k", "12k", "15k"]),
+            ("R3", &["1.5k", "2.2k", "3.3k", "4.7k"]),
+            ("R4", &["470", "680", "1k"]),
+        ],
+        questions: &[
+            Question { text: "Tensión del colector", unit: "V", ask: Ask::Op("V(sal)", 1.0), tolerance: 0.06 },
+            Question { text: "Corriente de colector", unit: "A", ask: Ask::Op("I(R3)", 1.0), tolerance: 0.06 },
+        ],
+    },
+    Exercise {
         name: "Contador de módulo",
         subject: "Electrónica digital",
         kind: ExKind::Counter,

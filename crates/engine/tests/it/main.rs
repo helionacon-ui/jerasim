@@ -1827,3 +1827,16 @@ fn every_pic_example_assembles() {
         assert!(prog.code.iter().any(|c| c.is_some()), "{}: sin instrucciones", p.name);
     }
 }
+
+#[test]
+fn every_exercise_corrects_itself() {
+    use jerasim_engine::exercise::EXERCISES;
+    for ex in EXERCISES {
+        for seed in 0..6u32 {
+            let p = ex.project(seed).unwrap_or_else(|| panic!("{}: no se genera (semilla {seed})", ex.name));
+            let a = ex.answers(&p).unwrap_or_else(|e| panic!("{}: no se corrige (semilla {seed}): {e}", ex.name));
+            assert_eq!(a.len(), ex.questions.len(), "{}", ex.name);
+            assert!(a.iter().all(|v| v.is_finite()), "{}: respuesta no finita {a:?}", ex.name);
+        }
+    }
+}
