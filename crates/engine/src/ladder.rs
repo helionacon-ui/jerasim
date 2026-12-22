@@ -152,9 +152,6 @@ impl Ladder {
         let mut out = Vec::new();
         match self.mode {
             Mode::Contacts => {
-                if self.rungs.is_empty() {
-                    out.push("No hay peldaños: añade uno con «+ Peldaño».".into());
-                }
                 for (i, r) in self.rungs.iter().enumerate() {
                     if let Err(e) = logic::parse(&r.cond) {
                         out.push(format!("Peldaño {}: {e}.", i + 1));
@@ -165,9 +162,7 @@ impl Ladder {
                 }
             }
             Mode::Grafcet => {
-                if self.grafcet.steps.is_empty() {
-                    out.push("No hay etapas: añade una con «+ Etapa».".into());
-                } else if !self.grafcet.steps.iter().any(|s| s.initial) {
+                if !self.grafcet.steps.is_empty() && !self.grafcet.steps.iter().any(|s| s.initial) {
                     out.push("Ninguna etapa es inicial: marca al menos una.".into());
                 }
                 let mut ids = Vec::new();

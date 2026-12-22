@@ -146,6 +146,16 @@ impl LadderUi {
         let width = ui.available_width().max(560.0);
         let (resp, p) = ui.allocate_painter(Vec2::new(width, row_h * rows as f32 + 16.0), Sense::hover());
         let rect = resp.rect;
+        if project.ladder.rungs.is_empty() {
+            p.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Aún no hay peldaños. Pulsa «Editar» y «+ Peldaño», o abre un ejemplo desde «Ejemplos».",
+                FontId::proportional(14.0),
+                pal.dim,
+            );
+            return;
+        }
         let left = rect.left() + 20.0;
         let right = rect.right() - 150.0;
         let rail = Stroke::new(2.0, pal.part);
@@ -250,6 +260,17 @@ impl LadderUi {
         let pal = env.pal;
         let sim = self.sim.as_ref().unwrap();
         let g = &project.ladder.grafcet;
+        if g.steps.is_empty() {
+            let (_, p) = ui.allocate_painter(egui::Vec2::new(ui.available_width().max(360.0), 120.0), egui::Sense::hover());
+            p.text(
+                p.clip_rect().center(),
+                egui::Align2::CENTER_CENTER,
+                "Aún no hay etapas. Pulsa «Editar» y «+ Etapa», o abre un ejemplo desde «Ejemplos».",
+                FontId::proportional(14.0),
+                pal.dim,
+            );
+            return;
+        }
         let n = g.steps.len().max(1);
         let box_w = 46.0;
         let gap = 116.0;

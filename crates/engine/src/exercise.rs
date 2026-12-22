@@ -17,6 +17,8 @@ pub enum Ask {
     Vth,
     Rth,
     Norton,
+    /// The maximum power a load can draw, Vth² / (4·Rth).
+    MaxPower,
     /// Digital: the number of groups of the minimal cover, grouping the ones (sum of products)
     /// or the zeros (product of sums).
     KmapGroups {
@@ -122,6 +124,15 @@ pub const EXERCISES: &[Exercise] = &[
             q("Resistencia de Thévenin", "Ω", Ask::Rth),
             q("Corriente de Norton", "A", Ask::Norton),
         ],
+    },
+    Exercise {
+        name: "Máxima transferencia de potencia",
+        subject: "Análisis de circuitos",
+        kind: ExKind::Analog,
+        statement: "Visto desde la sonda «ab» del puente, ¿qué resistencia de carga recibe la máxima potencia y cuánta es? Con «Thévenin» en la barra puedes comprobar el equivalente.",
+        example: "Equivalente Thévenin",
+        vary: &[("V1", &["5", "10", "12"]), ("R1", R), ("R2", R), ("R3", R), ("R4", R)],
+        questions: &[q("Resistencia de carga óptima", "Ω", Ask::Rth), q("Potencia máxima en la carga", "W", Ask::MaxPower)],
     },
     Exercise {
         name: "LED con su resistencia",
@@ -287,6 +298,7 @@ impl Exercise {
                 Ask::Vth => thevenin().map(|t| t.0),
                 Ask::Rth => thevenin().map(|t| t.1),
                 Ask::Norton => thevenin().map(|t| t.0 / t.1),
+                Ask::MaxPower => thevenin().map(|t| t.0 * t.0 / (4.0 * t.1)),
                 Ask::KmapGroups { pos } => Ok(kmap_groups(pos)),
                 Ask::State { clocks } => counter_state(clocks),
             })
