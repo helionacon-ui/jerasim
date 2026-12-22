@@ -26,6 +26,10 @@ abren los mismos archivos.
   (ciclo de scan, entradas conmutables): **escalera** (contactos NA/NC, bobinas, Set/Reset,
   temporizadores TON/TOF y contadores) y **GRAFCET** (etapas, transiciones con receptividad y
   temporización, acciones y lazos). Ejemplos de arranque de motores, estrella-triángulo y GRAFCET.
+- **Micro**: un **PIC16F84A** en ensamblador sobre una **placa virtual** (interruptores en las
+  entradas, LEDs en las salidas). Ensamblador del juego de instrucciones habitual con org/equ/cblock,
+  CPU con W/STATUS/bancos/FSR, pila, TMR0 con preescalado, interrupción TMR0/RB0 y EEPROM de datos;
+  registros en vivo y línea actual resaltada. Ejemplos de parpadeo, puertos y TMR0.
 - **Instrumentos** como aparatos: generador de funciones, multímetro (V, A y ohmios, continua y
   alterna), osciloscopio de dos canales con disparo, modo XY y modo en vivo, analizador de Bode y vatímetro
   con factor de potencia.

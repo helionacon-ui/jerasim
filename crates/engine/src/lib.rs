@@ -10,6 +10,7 @@ pub mod fsm;
 pub mod ladder;
 pub mod library;
 pub mod logic;
+pub mod pic;
 pub mod schematic;
 pub mod spice;
 pub mod userlib;
@@ -27,6 +28,7 @@ pub enum Tool {
     Kmap,
     Analog,
     Ladder,
+    Pic,
 }
 
 /// A Karnaugh map being worked on: its variables (the first is the most significant bit) and
@@ -76,6 +78,8 @@ pub struct Project {
     pub analog: schematic::Schematic,
     #[serde(default)]
     pub ladder: ladder::Ladder,
+    #[serde(default)]
+    pub pic: pic::Pic,
     /// The circuit written as a list of connections, for those who prefer it to the drawing.
     #[serde(default)]
     pub netlist: String,
@@ -557,6 +561,38 @@ pub fn examples() -> Vec<(&'static str, Project)> {
         },
     ));
 
+    // Sistemas basados en microprocesador: programas para el PIC16F84A en la placa virtual.
+    let pic =
+        |name: &str, source: &str| Project { name: name.into(), tool: Tool::Pic, pic: pic::Pic { source: source.into() }, ..Default::default() };
+    out.push((
+        "Sistemas basados en microprocesador",
+        pic(
+            "Parpadeo de un LED (PIC)",
+            "        org 0\n        bsf   STATUS,RP0\n        clrf  TRISB        ; PORTB salidas\n        bcf   STATUS,RP0\nbucle   movlw 0x01\n        xorwf PORTB,F      ; conmuta RB0\n        call  retardo\n        goto  bucle\nretardo movlw 0xFF\n        movwf 0x20\nespera  decfsz 0x20,F\n        goto  espera\n        return\n",
+        ),
+    ));
+    out.push((
+        "Sistemas basados en microprocesador",
+        pic(
+            "Copiar PORTA a PORTB (PIC)",
+            "        org 0\n        bsf   STATUS,RP0\n        clrf  TRISB        ; PORTB salidas\n        movlw 0x1F\n        movwf TRISA        ; PORTA entradas\n        bcf   STATUS,RP0\nbucle   movf  PORTA,W      ; lee los interruptores\n        movwf PORTB        ; y los saca por los LEDs\n        goto  bucle\n",
+        ),
+    ));
+    out.push((
+        "Sistemas basados en microprocesador",
+        pic(
+            "Contador binario en PORTB (PIC)",
+            "        org 0\n        bsf   STATUS,RP0\n        clrf  TRISB\n        bcf   STATUS,RP0\n        clrf  PORTB\nbucle   incf  PORTB,F\n        call  retardo\n        goto  bucle\nretardo movlw 0x80\n        movwf 0x20\nd1      decfsz 0x20,F\n        goto  d1\n        return\n",
+        ),
+    ));
+    out.push((
+        "Sistemas basados en microprocesador",
+        pic(
+            "Contar con TMR0 (PIC)",
+            "        org 0\n        bsf   STATUS,RP0\n        clrf  TRISB\n        movlw 0x07         ; TMR0 interno, prescaler 1:256\n        movwf OPTION_REG\n        bcf   STATUS,RP0\nbucle   movf  TMR0,W\n        movwf PORTB        ; muestra TMR0 en los LEDs\n        goto  bucle\n",
+        ),
+    ));
+
     let order = |subject: &str| GUIDES.iter().position(|g| g.1 == subject).unwrap_or(usize::MAX);
     out.sort_by_key(|e| (order(e.0), GUIDES.iter().position(|g| e.1.name.starts_with(g.0)).unwrap_or(usize::MAX)));
     out
@@ -868,6 +904,35 @@ const GUIDES: &[(&str, &str, &str, &str, &str)] = &[
         "Automatizaci-n-industrial",
         "tema-07.html",
         "T7 Estructuras: alternativas, paralelas, contadores y saltos",
+    ),
+    // Programas PIC (placa virtual).
+    (
+        "Parpadeo de un LED (PIC)",
+        "Sistemas basados en microprocesador",
+        "Sistemas-basados-en-microprocesador",
+        "tema-06.html",
+        "T6 Puertas de entrada y salida",
+    ),
+    (
+        "Copiar PORTA a PORTB (PIC)",
+        "Sistemas basados en microprocesador",
+        "Sistemas-basados-en-microprocesador",
+        "tema-06.html",
+        "T6 Puertas de entrada y salida",
+    ),
+    (
+        "Contador binario en PORTB (PIC)",
+        "Sistemas basados en microprocesador",
+        "Sistemas-basados-en-microprocesador",
+        "tema-06.html",
+        "T6 Puertas de entrada y salida",
+    ),
+    (
+        "Contar con TMR0 (PIC)",
+        "Sistemas basados en microprocesador",
+        "Sistemas-basados-en-microprocesador",
+        "tema-05.html",
+        "T5 El temporizador TMR0 y el divisor de frecuencias",
     ),
 ];
 

@@ -1779,3 +1779,51 @@ fn ladder_and_grafcet_run_as_worked_by_hand() {
     s.scan(l, 0);
     assert!(s.active(0) && !s.value("M"), "vuelve solo a los 3 s");
 }
+
+#[test]
+fn pic_assembles_and_runs() {
+    use jerasim_engine::pic::{Cpu, Pic, assemble};
+
+    // The default program counts on PORTB. It assembles cleanly and, after the four setup
+    // instructions, each loop (incf + goto) adds one to the port latch.
+    let prog = assemble(&Pic::default().source);
+    assert!(prog.errors.is_empty(), "{:?}", prog.errors);
+    let mut cpu = Cpu::new();
+    for _ in 0..(4 + 2 * 7) {
+        cpu.step(&prog);
+    }
+    assert!(cpu.is_output(1, 0), "TRISB puso PORTB como salida");
+    assert_eq!(cpu.portb(), 7, "siete incrementos en PORTB");
+
+    // addwf with a carry out of bit 7.
+    let prog = assemble("movlw 0xF0\n movwf 0x20\n movlw 0x20\n addwf 0x20,W\n");
+    assert!(prog.errors.is_empty(), "{:?}", prog.errors);
+    let mut cpu = Cpu::new();
+    for _ in 0..4 {
+        cpu.step(&prog);
+    }
+    assert_eq!(cpu.w, 0x10);
+    assert!(cpu.flag_c(), "0xF0 + 0x20 lleva acarreo");
+
+    // btfss / btfsc skip the next instruction as the datasheet says.
+    let prog = assemble("movlw 0\n movwf 0x20\n btfss 0x20,0\n movlw 0x11\n btfsc 0x20,0\n movlw 0x22\n");
+    assert!(prog.errors.is_empty(), "{:?}", prog.errors);
+    let mut cpu = Cpu::new();
+    for _ in 0..8 {
+        cpu.step(&prog);
+    }
+    assert_eq!(cpu.w, 0x11, "btfss no salta (bit 0), btfsc sí salta el movlw 0x22");
+}
+
+#[test]
+fn every_pic_example_assembles() {
+    use jerasim_engine::Tool;
+    use jerasim_engine::pic::assemble;
+    let picks: Vec<_> = examples().into_iter().map(|e| e.1).filter(|p| p.tool == Tool::Pic).collect();
+    assert!(picks.len() >= 4, "deberia haber ejemplos de PIC");
+    for p in picks {
+        let prog = assemble(&p.pic.source);
+        assert!(prog.errors.is_empty(), "{}: {:?}", p.name, prog.errors);
+        assert!(prog.code.iter().any(|c| c.is_some()), "{}: sin instrucciones", p.name);
+    }
+}

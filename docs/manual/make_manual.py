@@ -95,8 +95,8 @@ def cover(c, doc):
     c.setFont("Sans", 15)
     c.drawCentredString(w / 2, h - 187 * mm, "Manual de uso")
     c.setFont("Sans", 10.5)
-    c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Moore y Mealy · Karnaugh · Memorias · Analógica · Automatización")
-    c.drawCentredString(w / 2, 22 * mm, "Versión 2.1 · digital, analógica y automatización")
+    c.drawCentredString(w / 2, h - 200 * mm, "Circuitos lógicos · Karnaugh · Analógica · Automatización · PIC16F84A")
+    c.drawCentredString(w / 2, 22 * mm, "Versión 2.2 · con automatización y microcontrolador")
 
 
 def page(c, doc):
@@ -130,13 +130,14 @@ table([["Interfaz", "Para quien viene de", "Cómo es"],
        ["Banco de trabajo", "Multisim", "Hoja blanca con puntos, componentes por familias a la izquierda (en tablet), cables rojos que pasan a verde cuando valen 1."],
        ["Esquema clásico", "LTspice", "Una sola barra arriba, hoja gris con rejilla, dibujo en azul oscuro y cables que pasan a rojo cuando valen 1."]], [0.2, 0.2, 0.6])
 P("Para cambiar de interfaz más tarde pulsa el botón <b>Interfaz</b> de la barra superior.")
-H2("Las cinco pestañas")
+H2("Las seis pestañas")
 table([["Pestaña", "Para qué"],
        ["Circuito", "Montar y simular circuitos con puertas, biestables, bloques y memorias."],
        ["Máquina de estados", "Dibujar un autómata de Moore o de Mealy, simularlo y diseñarlo hasta el circuito."],
        ["Karnaugh", "Simplificar funciones de 2 a 6 variables, con los grupos explicados."],
        ["Analógico", "Dibujar circuitos con resistencias, condensadores, fuentes, diodos, transistores y operacionales, y simularlos."],
-       ["Automatización", "Montar y ejecutar lógica de control: diagrama de contactos (escalera) y GRAFCET."]], [0.25, 0.75])
+       ["Automatización", "Montar y ejecutar lógica de control: diagrama de contactos (escalera) y GRAFCET."],
+       ["Micro", "Un PIC16F84A en ensamblador sobre una placa virtual (interruptores y LEDs)."]], [0.25, 0.75])
 P("En el móvil la barra se compacta: <b>Nuevo, Abrir, Guardar, Guardar como</b> y <b>Ejemplos</b> están dentro del botón <b>Archivo</b>.")
 pic("movil", "La misma app en un móvil (Galaxy A54).", 0.3)
 
@@ -409,7 +410,14 @@ P("Las <b>etapas</b> (la inicial con doble marco) llevan acciones que activan sa
 H2("Editar")
 P("<b>Editar</b> abre un panel para cambiar las entradas y, según el modo, los peldaños (condición y tipo de salida) o las etapas y transiciones (de qué etapas a cuáles, receptividad y tiempo). Los ejemplos de <b>Automatización industrial</b> están en Ejemplos: arranque directo con enclavamiento, inversión de giro, estrella-triángulo, cinta con contador y varios GRAFCET.", note)
 
-H1("7. Archivos")
+H1("7. Micro (PIC16F84A)")
+P("La pestaña <b>Micro</b> es un PIC16F84A sobre una <b>placa virtual</b>: escribes el programa en ensamblador, lo <b>ensamblas</b> y lo ejecutas con <b>Marcha</b> o <b>Paso</b>. Las patillas configuradas como salida (TRIS=0) son LEDs y las de entrada (TRIS=1) son interruptores que puedes pulsar.")
+pic("pic", "El programa a la izquierda; a la derecha los registros y el listado con la línea actual resaltada; abajo la placa con PORTA y PORTB.", 0.95)
+P("A la derecha ves en vivo <b>W</b>, los indicadores <b>C/DC/Z</b> del STATUS, el <b>banco</b>, <b>PC</b>, <b>TMR0</b>, <b>FSR</b> y la <b>pila</b>; la línea que se va a ejecutar queda resaltada. <b>Velocidad</b> regula cuántas instrucciones corre por segundo.", note)
+P("Entiende el juego de instrucciones habitual (movlw, movwf, movf, addwf, subwf, las lógicas, incf/decf, rlf/rrf, swapf, bcf/bsf, btfsc/btfss, goto, call, return, retlw…), las directivas org, equ y cblock, y los nombres de registros y bits (STATUS, RP0, PORTB, TRISB, OPTION_REG, TMR0…). Tiene TMR0 con preescalado, una interrupción de TMR0/RB0 con retfie y una EEPROM de datos básica.")
+P("Los ejemplos de <b>Sistemas basados en microprocesador</b> están en Ejemplos: parpadeo de un LED, copiar PORTA a PORTB, contador binario y contar con TMR0.", note)
+
+H1("8. Archivos")
 P("Los proyectos se guardan con extensión <b>.jsim</b>. Un proyecto lleva todo a la vez: el circuito lógico, la máquina de estados, el mapa, el esquema analógico y la lista de conexiones.")
 table([["Quiero…", "Cómo"],
        ["Guardar", "<b>Guardar</b>. La primera vez pide un nombre. Un punto junto al nombre avisa de cambios sin guardar."],
@@ -428,7 +436,7 @@ H2("Sacar imágenes y datos")
 steps(["<b>Exportar imagen</b> (barra de arriba; en el móvil, dentro de Archivo) guarda lo que hay en pantalla como PNG: el esquema, las gráficas, un mapa de Karnaugh… Prepara la pantalla como la quieras antes de pulsarlo.",
        "<b>Exportar datos</b> (junto a las gráficas) guarda los números de todas las curvas en un archivo .csv, con punto y coma entre columnas y coma decimal, para abrirlo en una hoja de cálculo.",
        "En Android van a Descargas/JeraSim; en la versión web se descargan; llevan el nombre del proyecto y un número."])
-H1("8. Ejemplos por asignatura")
+H1("9. Ejemplos por asignatura")
 P("Los ejemplos siguen los temas de los Apuntes. En <b>Ejemplos</b> salen agrupados por asignatura y tema; junto a cada tema, <b>Guía</b> abre su página (pide la contraseña de los Apuntes). Todos se simulan tal cual se abren, y sus resultados están comprobados con el cálculo a mano.")
 import re as _re
 _src = open(os.path.join(ROOT, "crates", "engine", "src", "lib.rs"), encoding="utf-8").read()
@@ -445,7 +453,7 @@ for _subject, _repo in _subjects:
 P("<b>Desde los Apuntes.</b> Un enlace a la versión web con el nombre del ejemplo lo abre ya cargado: <font face=\"Courier\">https://helionacon-ui.github.io/jerasim/?ejemplo=Temporizador 555 astable</font> (vale con el principio del nombre). La carpeta docs/guias del repositorio tiene, para cada tema de los Apuntes, un recuadro «Pruébalo en JeraSim» listo para pegar con los enlaces a sus ejemplos.", note)
 P("En el diálogo el nombre completo de cada ejemplo dice además qué enseña (por ejemplo «Amplificador no inversor (ganancia 11)»).", small)
 
-H1("9. Ejercicios que se corrigen solos")
+H1("10. Ejercicios que se corrigen solos")
 pic("ejercicio", "El Thévenin de un puente: dos respuestas marcadas para revisar y la solución a la vista.", 0.85)
 steps(["Pulsa <b>Ejercicios</b> (barra de arriba; en el móvil, dentro de Archivo) y elige uno. Se abre su circuito, cada vez con valores distintos, y una ventana con el enunciado.",
        "Calcula a mano y escribe cada resultado en su casilla, como se escribe el valor de una pieza: 4.7k, 2.5m, 330u…",
@@ -453,7 +461,7 @@ steps(["Pulsa <b>Ejercicios</b> (barra de arriba; en el móvil, dentro de Archiv
        "<b>Ver solución</b> enseña los resultados. Con «Simular» y «Pasos del cálculo» ves además cómo salen.",
        "<b>Otros valores</b> te pone el mismo ejercicio con números nuevos, las veces que quieras."])
 P("De <b>Análisis de circuitos</b> y electrónica: divisor de tensión, divisor de corriente, resistencia equivalente, método de nudos, Thévenin de un puente y LED con su resistencia. De <b>Electrónica digital</b>: «Simplificación por Karnaugh» (sale un mapa y cuentas los grupos de la suma de productos y del producto de sumas; mientras lo resuelves la página oculta la solución, y «Ver solución» la muestra) y «Contador de módulo» (dices qué valor marca el contador tras unos flancos de reloj). Las respuestas las calcula el simulador con lo que hay en la hoja, así que la corrección cambia con cada versión. La ventana se puede mover y plegar.", note)
-H1("10. Lo que todavía no hace")
+H1("11. Lo que todavía no hace")
 P("Para que no haya sorpresas, esto es lo que <b>no</b> hace esta versión:")
 for t in ["Los .asc se convierten a lista de conexiones, no a esquema dibujado, y solo con los símbolos básicos (sin operacionales ni símbolos propios). El conversor está probado con archivos escritos a mano siguiendo el formato, no con una colección de esquemas reales: si uno falla, dímelo. No abre archivos de Multisim (.ms14).",
           "Los modelos son los sencillos de clase: diodo exponencial con ruptura, bipolar de Ebers-Moll, MOSFET cuadrático y operacional con ganancia, saturación y un polo. De un .model de fabricante solo se usan los parámetros que esos modelos tienen; capacidades internas, tiempos de conmutación y temperatura se ignoran. Un .subckt funciona si por dentro usa las piezas admitidas.",
