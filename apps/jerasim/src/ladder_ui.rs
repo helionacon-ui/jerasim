@@ -399,7 +399,7 @@ impl LadderUi {
 
         if g.steps.is_empty() {
             let msg = if editing {
-                "Pulsa «+ Etapa» para crear la primera (márcala «inicial»)."
+                "Pulsa «+ Etapa» o haz doble clic en el lienzo para crear la primera etapa (márcala «inicial»)."
             } else {
                 "Aún no hay etapas. Pulsa «Editar» y «+ Etapa», o abre un ejemplo desde «Ejemplos»."
             };
@@ -442,7 +442,16 @@ impl LadderUi {
                     }
                 }
             }
-            if resp.clicked() && !clicked_item {
+            // Double-click on an empty spot adds a step there (as well as the «+ Etapa» button).
+            if resp.double_clicked() && !clicked_item && g.steps.len() < 10 {
+                if let Some(p) = resp.interact_pointer_pos() {
+                    let id = (0..10).find(|k| !g.steps.iter().any(|s| s.id == *k)).unwrap_or(0);
+                    let pos = [(p.x - rect.left()).max(6.0), (p.y - rect.top()).max(6.0)];
+                    let initial = g.steps.is_empty();
+                    g.steps.push(Step { id, initial, actions: Vec::new(), pos });
+                    self.gsel = GSel::Step(id);
+                }
+            } else if resp.clicked() && !clicked_item {
                 self.gsel = GSel::None;
                 self.glink = None;
             }
@@ -601,7 +610,7 @@ impl LadderUi {
                 }
                 _ => {
                     ui.label(
-                        egui::RichText::new("Toca una etapa para seleccionarla y arrástrala para moverla. «Transición…» y luego otra etapa las une.")
+                        egui::RichText::new("Doble clic en el lienzo crea una etapa. Toca una etapa para seleccionarla, arrástrala para moverla; «Transición…» y luego otra etapa las une.")
                             .color(pal.dim)
                             .small(),
                     );
