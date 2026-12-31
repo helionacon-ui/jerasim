@@ -93,6 +93,18 @@ mod web {
         fn take_opened_file(&self) -> Option<(String, Vec<u8>)> {
             PENDING.with(|p| p.borrow_mut().take())
         }
+
+        // On a web page nothing comes back by itself: only what was saved (downloaded).
+        fn keeps_session(&self) -> bool {
+            false
+        }
+
+        // The page reads this flag to ask before it is closed with changes not saved.
+        fn set_unsaved(&self, unsaved: bool) {
+            if let Some(w) = web_sys::window() {
+                js_sys::Reflect::set(&w, &JsValue::from_str("__jsSinGuardar"), &JsValue::from_bool(unsaved)).ok();
+            }
+        }
     }
 
     /// Triggers a browser download of `bytes` under the file name `name`.

@@ -429,7 +429,7 @@ table([["Quiero…", "Cómo"],
        ["Añadir modelos .lib, .sub o .mod", "Igual: su texto se añade al final de la lista, y desde ahí se usan sus .model y .subckt."],
        ["Deshacer un cambio", "Botones <b>Deshacer</b> y <b>Rehacer</b> de la barra superior (hasta 100 pasos), en todas las pestañas. <b>Duplicar</b> copia la pieza seleccionada."],
        ["Copiarlos por cable USB", "Carpeta Android/data/io.github.helionacon.jerasim/files/JeraSim de la tablet."]], [0.3, 0.7])
-P("<b>En la versión web</b> no hay carpeta: <b>Guardar</b> descarga el archivo .jsim y <b>Abrir</b> deja elegir uno del dispositivo. Lo que tengas en pantalla se conserva en ese navegador.")
+P("<b>En la versión web</b> no hay carpeta: <b>Guardar</b> descarga el archivo .jsim y <b>Abrir</b> deja elegir uno del dispositivo. Al abrirla empieza siempre de cero: solo se conserva lo que descargas con Guardar. Si cierras o recargas la página con cambios sin guardar, el navegador te avisa antes.")
 P("La app no pide ningún permiso de almacenamiento. Lo que tengas en pantalla se conserva aunque cierres la app sin guardar, y si abres otro proyecto con cambios pendientes, pregunta antes. Cada guardado se escribe entero o no se escribe: un corte a medias no estropea el archivo. Se abren bien los archivos venidos de Windows.", note)
 
 H2("Sacar imágenes y datos")

@@ -254,6 +254,17 @@
   </script>
 
   <script>
+    // Nothing is kept by itself on the web: if the project has changes not saved (downloaded),
+    // the browser asks before the page is closed or reloaded.
+    window.addEventListener("beforeunload", function (e) {
+      if (window.__jsSinGuardar) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    });
+  </script>
+
+  <script>
     // Hide the loading screen once the canvas has something painted on it.
     // The Rust app calls requestAnimationFrame continuously, so one extra frame is enough.
     (function () {

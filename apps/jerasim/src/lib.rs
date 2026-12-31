@@ -67,6 +67,15 @@ pub trait Platform {
     fn take_opened_file(&self) -> Option<(String, Vec<u8>)> {
         None
     }
+
+    /// Whether the project being worked on comes back the next time the app opens. On the web it
+    /// does not: only what the user saves (downloads) is kept.
+    fn keeps_session(&self) -> bool {
+        true
+    }
+    /// Told whenever there start or stop being changes not saved, so the web page can ask before
+    /// it is closed.
+    fn set_unsaved(&self, _unsaved: bool) {}
 }
 
 pub struct NoPlatform;
@@ -167,6 +176,8 @@ pub struct App {
     file_name: String,
     /// The project as last saved or opened, to tell whether there are changes.
     clean: Project,
+    /// What the platform was last told about changes not saved.
+    unsaved_told: bool,
     skin: Option<Skin>,
     remember: bool,
     tab: Tab,
@@ -220,7 +231,13 @@ impl App {
     }
 
     pub fn with_store(cc: &eframe::CreationContext<'_>, platform: Box<dyn Platform>, store: Store) -> Self {
-        let saved: Saved = cc.storage.and_then(|s| eframe::get_value(s, SAVE_KEY)).unwrap_or_default();
+        let mut saved: Saved = cc.storage.and_then(|s| eframe::get_value(s, SAVE_KEY)).unwrap_or_default();
+        if !platform.keeps_session() {
+            // A fresh start every time: the look and the user's own library are kept, the last
+            // project is not.
+            saved.project = None;
+            saved.file_name.clear();
+        }
         let restored = saved.project.as_deref().and_then(|j| Project::from_json(j).ok());
         let first_run = restored.is_none();
         let project = restored.unwrap_or_else(|| jerasim_engine::examples().into_iter().next().map(|e| e.1).unwrap_or_default());
@@ -258,10 +275,14 @@ impl App {
             practice: None,
             library: jerasim_engine::userlib::UserLib::parse(&saved.library),
             library_text: String::new(),
+            unsaved_told: false,
         };
         app.startup_env();
         app.seen = app.project.clone();
         app.past.clear();
+        if !app.platform.keeps_session() && app.skin.is_some() {
+            app.say("En la web no se guarda nada solo: «Guardar» descarga el proyecto y «Abrir» lo vuelve a cargar.", false);
+        }
         app
     }
 
@@ -1163,6 +1184,11 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let unsaved = self.dirty();
+        if unsaved != self.unsaved_told {
+            self.unsaved_told = unsaved;
+            self.platform.set_unsaved(unsaved);
+        }
         let ctx = ui.ctx().clone();
         let screen = ctx.content_rect();
         let ppp = ctx.pixels_per_point();
@@ -1283,8 +1309,9 @@ impl eframe::App for App {
         let saved = Saved {
             skin: self.skin,
             remember: self.remember,
-            project: self.project.to_json().ok(),
-            file_name: self.file_name.clone(),
+            // On the web only what was saved is kept: the project starts afresh next time.
+            project: if self.platform.keeps_session() { self.project.to_json().ok() } else { None },
+            file_name: if self.platform.keeps_session() { self.file_name.clone() } else { String::new() },
             tab: self.tab,
             library: self.library.text(),
         };
